@@ -40,7 +40,8 @@ body {
 }
 
 .phone-frame.menu-open .page-dots,
-.phone-frame.sending-step1 .page-dots {
+.phone-frame.sending-step1 .page-dots,
+.phone-frame.detail-open .page-dots {
   opacity: 0;
   pointer-events: none;
 }
@@ -75,6 +76,20 @@ body {
 .dial-wheel {
   position: absolute;
   inset: 0;
+}
+
+/* 詳細展開時の背景・スワイプ用オーバーレイ */
+.detail-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  touch-action: none;
+  pointer-events: none;
+}
+
+.detail-backdrop.active {
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 /* 下部のドーム（通常時：直径300pxの小さな円弧） */
@@ -138,6 +153,7 @@ body {
   font-size: 24px;
   color: #000000;
   will-change: transform, opacity;
+  cursor: pointer;
 }
 
 /* パッケージ側のカード */
@@ -145,6 +161,23 @@ body {
   width: 148px;
   height: 280px;
   margin-left: -74px;
+}
+
+/* カード内の数字・文字ラベル */
+.card-label {
+  transition: opacity 0.14s ease;
+  pointer-events: none;
+}
+
+.card-item.is-expanded .card-label {
+  opacity: 0;
+}
+
+/* 詳細展開中：一番手前（z-index: 40）に表示 */
+.card-item.is-expanded {
+  z-index: 40 !important;
+  cursor: default;
+  pointer-events: none;
 }
 
 /* リセット戻り時用のスムーズトランジション */

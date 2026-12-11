@@ -1,6 +1,7 @@
 const phoneFrame = document.querySelector(".phone-frame");
 const dialStage = document.getElementById("dial-stage");
 const dialWheel = document.getElementById("dial-wheel");
+const detailBackdrop = document.getElementById("detail-backdrop");
 const bottomCircle = document.getElementById("bottom-circle");
 const bottomSwipeZone = document.getElementById("bottom-swipe-zone");
 const exclamationHitZone = document.getElementById("exclamation-hit-zone");
@@ -36,6 +37,8 @@ const modes = [
     tiltStep: 11,
     dropStep: 19,
     cardClass: "",
+    baseWidth: 68,
+    baseHeight: 280,
     targetScaleX: 54 / 68,
     items: [{ label: "1" }, { label: "2" }, { label: "+" }, { label: "3" }, { label: "4" }],
     savedPos: 0
@@ -46,6 +49,8 @@ const modes = [
     tiltStep: 15,
     dropStep: 36,
     cardClass: "package-card",
+    baseWidth: 148,
+    baseHeight: 280,
     targetScaleX: 54 / 148,
     items: [{ label: "P1" }, { label: "P2" }, { label: "+" }, { label: "P3" }, { label: "P4" }],
     savedPos: 0
@@ -65,6 +70,8 @@ let cardElements = [];
 
 let isMenuOpen = false;
 let isSendingStep1 = false;
+let isDetailOpen = false;
+let expandedCardIndex = -1;
 let isTransitioning = false;
 
 // ドラッグ状態
@@ -78,7 +85,7 @@ let activeCenterIndex = -1;
 let lastDetent = 0;
 let snapAnimId = null;
 
-// 着地後の「！」下スワイプ状態
+// 着地後の「i」下スワイプ状態
 let isExclamationSwiping = false;
 let excStartY = 0;
 let excDeltaY = 0;
@@ -98,6 +105,7 @@ function renderExclamationPose(heroCard, progress, liftY, mode) {
   bottomCircle.style.width = `${size}px`;
   bottomCircle.style.height = `${size}px`;
   bottomCircle.style.bottom = `${circleBottom}px`;
+  bottomCircle.style.transform = `translateX(-50%)`;
 
   // 四角の高さ比率 0.7、隙間調整 -125、控えめな角丸 8px
   const moveY = -125 * p + liftY;
@@ -125,6 +133,7 @@ function clearPullCircleInlineStyles() {
   bottomCircle.style.width = "";
   bottomCircle.style.height = "";
   bottomCircle.style.bottom = "";
+  bottomCircle.style.transform = "";
 }
 
 function resetHeroCardBorder(card) {
@@ -136,13 +145,27 @@ function resetHeroCardBorder(card) {
   card.style.borderRadius = "";
 }
 
+function clearCardLayoutStyles(card) {
+  if (!card) return;
+  card.style.width = "";
+  card.style.height = "";
+  card.style.marginLeft = "";
+  card.style.bottom = "";
+}
+
 function buildWheelCards(modeIndex) {
   dialWheel.innerHTML = "";
   const mode = modes[modeIndex];
-  cardElements = mode.items.map((item) => {
+  cardElements = mode.items.map((item, idx) => {
     const card = document.createElement("div");
     card.className = "card-item" + (mode.cardClass ? " " + mode.cardClass : "");
-    card.textContent = item.label;
+    card.dataset.index = String(idx);
+
+    const label = document.createElement("span");
+    label.className = "card-label";
+    label.textContent = item.label;
+    card.appendChild(label);
+
     dialWheel.appendChild(card);
     return card;
   });
@@ -164,8 +187,13 @@ function getCenterCardIndex() {
   return 1;
 }
 
-function renderSingleCard(card, index, total, pos, deploy, mode) {
-  const rel = wrapSlot((index - 1) + pos, total);
+function renderSingleCard(card, index, total, pos, deploy, mode, spreadOffset = 0) {
+  let rel = wrapSlot((index - 1) + pos, total);
+
+  if (spreadOffset !== 0 && rel !== 0) {
+    rel += Math.sign(rel) * spreadOffset;
+  }
+
   const x = rel * mode.slotWidth;
   const baseY = Math.pow(Math.abs(rel), 1.9) * mode.dropStep;
   const tilt = rel * mode.tiltStep;
@@ -185,7 +213,7 @@ function renderAllCards(deploy = 1, othersDeploy = deploy) {
   const mode = modes[currentModeIndex];
   cardElements.forEach((card, index) => {
     if (index === activeCenterIndex && pullProgress > 0) {
-      renderExclamationPose(card, pullProgress, liftOffsetY, mode);
+      renderExclamationPose(card, pullProgress, liftOffsetY, mode, 0);
     } else {
       renderSingleCard(card, index, total, currentPos, othersDeploy, mode);
     }
@@ -204,7 +232,6 @@ function updateWheel(pos) {
   renderAllCards(1);
 }
 
-// 慣性回転 → 減速後の最寄りスロットへのスナップ
 function startInertiaAndSnap() {
   const friction = 0.92;
   const snapThreshold = 0.018;
@@ -238,7 +265,214 @@ function startInertiaAndSnap() {
 }
 
 // ==========================================
-// ステップ1：どこまで引っ張っても、一度画面の一番下へ降りてピタッと着地
+// カード詳細展開（scaleを使わずwidth/heightそのものを広げて枠線2pxを維持）
+// ==========================================
+let isDetailEditing = false;
+let isDetailSwiping = false;
+let detailSwipeStartX = 0;
+let detailSwipeStartY = 0;
+let detailSwipeDeltaY = 0;
+
+function renderExpandedInterpolated(card, index, t, mode, extraOffsetY = 0) {
+  const total = cardElements.length;
+  const rel = wrapSlot((index - 1) + currentPos, total);
+
+  const startX = rel * mode.slotWidth;
+  const startY = Math.pow(Math.abs(rel), 1.9) * mode.dropStep;
+  const startTilt = rel * mode.tiltStep;
+  const startBottom = 76;
+
+  const frameW = phoneFrame.clientWidth;
+  const frameH = phoneFrame.clientHeight;
+  const targetW = Math.min(288, frameW - 96);
+  const targetH = Math.min(530, frameH - 220);
+  const targetBottom = Math.round((frameH - targetH) / 2) + 12;
+
+  const curW = mode.baseWidth + (targetW - mode.baseWidth) * t;
+  const curH = mode.baseHeight + (targetH - mode.baseHeight) * t;
+  const curBottom = startBottom + (targetBottom - startBottom) * t;
+
+  const x = startX * (1 - t);
+  const y = startY * (1 - t) + extraOffsetY;
+  const tilt = startTilt * (1 - t);
+
+  card.style.width = `${curW.toFixed(1)}px`;
+  card.style.height = `${curH.toFixed(1)}px`;
+  card.style.marginLeft = `${(-curW / 2).toFixed(1)}px`;
+  card.style.bottom = `${curBottom.toFixed(1)}px`;
+  card.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
+  card.style.opacity = "1";
+}
+
+function openCardDetail(cardIdx) {
+  if (isTransitioning || isDetailOpen || isMenuOpen || isSendingStep1) return;
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const card = cardElements[cardIdx];
+  if (!card) return;
+
+  isTransitioning = true;
+  isDetailOpen = true;
+  isDetailEditing = false;
+  expandedCardIndex = cardIdx;
+
+  if (snapAnimId) {
+    cancelAnimationFrame(snapAnimId);
+    snapAnimId = null;
+  }
+  velocity = 0;
+
+  const tappedRel = wrapSlot((cardIdx - 1) + Math.round(currentPos), total);
+  currentPos = Math.round(currentPos) - tappedRel;
+  modes[currentModeIndex].savedPos = currentPos;
+  lastDetent = Math.round(currentPos);
+
+  playClickTick(1280);
+  phoneFrame.classList.add("detail-open");
+  bottomSwipeZone.classList.add("hidden");
+  card.classList.add("is-expanded");
+
+  const maxSpread = currentModeIndex === 0 ? 1.0 : 0.31;
+  const dur = 360;
+  const startTime = performance.now();
+
+  function animateOpen(now) {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    renderExpandedInterpolated(card, cardIdx, easeOut, mode);
+
+    const currentSpread = maxSpread * easeOut;
+    cardElements.forEach((otherCard, i) => {
+      if (i === cardIdx) return;
+      renderSingleCard(otherCard, i, total, currentPos, 1, mode, currentSpread);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(animateOpen);
+    } else {
+      renderExpandedInterpolated(card, cardIdx, 1, mode);
+      detailBackdrop.classList.add("active");
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(animateOpen);
+}
+
+function closeCardDetail(fromOffsetY = 0) {
+  if (!isDetailOpen || isTransitioning) return;
+  isTransitioning = true;
+  isDetailSwiping = false;
+
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const cardIdx = expandedCardIndex;
+  const card = cardElements[cardIdx];
+
+  playClickTick(920);
+  detailBackdrop.classList.remove("active");
+  phoneFrame.classList.remove("detail-open");
+  card.classList.remove("is-expanded");
+
+  const maxSpread = currentModeIndex === 0 ? 1.0 : 0.31;
+  const dur = 320;
+  const startTime = performance.now();
+
+  function animateClose(now) {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    const currentOffset = fromOffsetY * (1 - easeOut);
+    renderExpandedInterpolated(card, cardIdx, 1 - easeOut, mode, currentOffset);
+
+    const currentSpread = maxSpread * (1 - easeOut);
+    cardElements.forEach((otherCard, i) => {
+      if (i === cardIdx) return;
+      renderSingleCard(otherCard, i, total, currentPos, 1, mode, currentSpread);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(animateClose);
+    } else {
+      clearCardLayoutStyles(card);
+      expandedCardIndex = -1;
+      isDetailOpen = false;
+      isDetailEditing = false;
+      bottomSwipeZone.classList.remove("hidden");
+      renderAllCards(1);
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(animateClose);
+}
+
+detailBackdrop.addEventListener("pointerdown", (e) => {
+  if (!isDetailOpen || isTransitioning) return;
+  const card = cardElements[expandedCardIndex];
+  if (!card) return;
+
+  const rect = card.getBoundingClientRect();
+  const isInsideCard =
+    e.clientX >= rect.left &&
+    e.clientX <= rect.right &&
+    e.clientY >= rect.top &&
+    e.clientY <= rect.bottom;
+
+  if (!isInsideCard) {
+    closeCardDetail(0);
+    return;
+  }
+
+  if (isDetailEditing) return;
+
+  isDetailSwiping = true;
+  detailSwipeStartX = e.clientX;
+  detailSwipeStartY = e.clientY;
+  detailSwipeDeltaY = 0;
+  detailBackdrop.setPointerCapture(e.pointerId);
+});
+
+detailBackdrop.addEventListener("pointermove", (e) => {
+  if (!isDetailSwiping || !isDetailOpen || isTransitioning) return;
+  const dx = e.clientX - detailSwipeStartX;
+  const dy = e.clientY - detailSwipeStartY;
+  detailSwipeDeltaY = dy;
+
+  const downPull = Math.max(0, dy);
+  if (downPull > 0 && Math.abs(dy) >= Math.abs(dx) * 0.8) {
+    const card = cardElements[expandedCardIndex];
+    if (card) {
+      const followY = Math.min(72, downPull * 0.55);
+      renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], followY);
+    }
+  }
+});
+
+function handleDetailSwipeEnd(e) {
+  if (!isDetailSwiping) return;
+  isDetailSwiping = false;
+  if (e && e.pointerId !== undefined && detailBackdrop.hasPointerCapture(e.pointerId)) {
+    detailBackdrop.releasePointerCapture(e.pointerId);
+  }
+
+  if (detailSwipeDeltaY >= 45) {
+    const currentFollowY = Math.min(72, Math.max(0, detailSwipeDeltaY) * 0.55);
+    closeCardDetail(currentFollowY);
+  } else {
+    const card = cardElements[expandedCardIndex];
+    if (card) {
+      renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], 0);
+    }
+  }
+}
+
+detailBackdrop.addEventListener("pointerup", handleDetailSwipeEnd);
+detailBackdrop.addEventListener("pointercancel", handleDetailSwipeEnd);
+
+// ==========================================
+// ステップ1：どこまで引っ張っても、一度画面の一番下へ降りて「！」のままピタッと着地
 // ==========================================
 function dropAndLandAtBottom(heroIdx) {
   isTransitioning = true;
@@ -425,7 +659,6 @@ function handleExclamationSwipeEnd(e) {
 exclamationHitZone.addEventListener("pointerup", handleExclamationSwipeEnd);
 exclamationHitZone.addEventListener("pointercancel", handleExclamationSwipeEnd);
 
-// 引っ張り量が足りなかった場合にカードと下の円を同時に元へ戻す
 function springBackPulledCard() {
   isTransitioning = true;
   bottomCircle.classList.remove("pulling");
@@ -464,7 +697,7 @@ function springBackPulledCard() {
 // メニューの開閉制御
 // ==========================================
 function openMenu() {
-  if (isMenuOpen || isTransitioning || isSendingStep1) return;
+  if (isMenuOpen || isTransitioning || isSendingStep1 || isDetailOpen) return;
   isMenuOpen = true;
   if (snapAnimId) {
     cancelAnimationFrame(snapAnimId);
@@ -503,10 +736,12 @@ bottomCircle.addEventListener("pointerup", (e) => {
 });
 
 // ==========================================
-// ダイヤルの回転操作 & 中央カードの上引っ張り操作
+// ダイヤルの回転操作 & 中央カードの上引っ張り & タップ展開操作
 // ==========================================
+let pointerDownTargetCard = null;
+
 dialStage.addEventListener("pointerdown", (e) => {
-  if (isTransitioning || isSendingStep1) return;
+  if (isTransitioning || isSendingStep1 || isDetailOpen) return;
   if (isMenuOpen) {
     closeMenu();
     return;
@@ -516,6 +751,7 @@ dialStage.addEventListener("pointerdown", (e) => {
     snapAnimId = null;
   }
 
+  pointerDownTargetCard = e.target.closest(".card-item");
   dragAxis = null;
   startX = e.clientX;
   startY = e.clientY;
@@ -530,7 +766,7 @@ dialStage.addEventListener("pointerdown", (e) => {
 
 dialStage.addEventListener("pointermove", (e) => {
   if (startX === 0 && startY === 0) return;
-  if (isTransitioning || isMenuOpen || isSendingStep1) return;
+  if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
 
   const deltaX = e.clientX - startX;
   const deltaY = e.clientY - startY;
@@ -593,6 +829,8 @@ function handleStagePointerEnd(e) {
   if (e && e.pointerId !== undefined && dialStage.hasPointerCapture(e.pointerId)) {
     dialStage.releasePointerCapture(e.pointerId);
   }
+  const tappedCard = pointerDownTargetCard;
+  pointerDownTargetCard = null;
   startX = 0;
   startY = 0;
 
@@ -612,6 +850,15 @@ function handleStagePointerEnd(e) {
       velocity = 0;
     }
     startInertiaAndSnap();
+    return;
+  }
+
+  if (tappedCard) {
+    const cardIdx = Number(tappedCard.dataset.index);
+    const item = modes[currentModeIndex].items[cardIdx];
+    if (item && item.label !== "+") {
+      openCardDetail(cardIdx);
+    }
   }
 }
 
@@ -622,7 +869,7 @@ dialStage.addEventListener("pointercancel", handleStagePointerEnd);
 // じっくりウェーブ式モード切替
 // ==========================================
 function switchModeWithWave(nextModeIndex, direction) {
-  if (isTransitioning || isMenuOpen || isSendingStep1 || nextModeIndex === currentModeIndex) return;
+  if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen || nextModeIndex === currentModeIndex) return;
   isTransitioning = true;
   if (snapAnimId) {
     cancelAnimationFrame(snapAnimId);
@@ -740,7 +987,7 @@ let zoneStartX = 0;
 let zoneDeltaX = 0;
 
 bottomSwipeZone.addEventListener("pointerdown", (e) => {
-  if (isTransitioning || isMenuOpen || isSendingStep1) return;
+  if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
   isZoneDragging = true;
   zoneStartX = e.clientX;
   zoneDeltaX = 0;
@@ -748,7 +995,7 @@ bottomSwipeZone.addEventListener("pointerdown", (e) => {
 });
 
 bottomSwipeZone.addEventListener("pointermove", (e) => {
-  if (!isZoneDragging || isTransitioning || isMenuOpen || isSendingStep1) return;
+  if (!isZoneDragging || isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
   zoneDeltaX = e.clientX - zoneStartX;
 });
 
@@ -775,7 +1022,7 @@ bottomSwipeZone.addEventListener("pointercancel", () => {
 
 dots.forEach((dot) => {
   dot.addEventListener("click", () => {
-    if (isMenuOpen || isSendingStep1) return;
+    if (isMenuOpen || isSendingStep1 || isDetailOpen) return;
     const targetPage = Number(dot.dataset.page);
     if (targetPage === currentModeIndex) return;
     const dir = targetPage > currentModeIndex ? -1 : 1;
