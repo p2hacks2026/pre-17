@@ -162,6 +162,36 @@ let velocity = 0;
 let lastMoveX = 0;
 let lastMoveTime = 0;
 
+// どんな色形式（#hex / rgb / 色名）でも安全に [r, g, b] を取得
+function parseColorToRgb(colorStr, fallback) {
+  if (!colorStr) return fallback;
+  const s = colorStr.trim();
+  if (s.startsWith("#")) {
+    const clean = s.slice(1);
+    if (clean.length === 3) {
+      return clean.split("").map((c) => parseInt(c + c, 16) || 0);
+    }
+    if (clean.length >= 6) {
+      const num = parseInt(clean.slice(0, 6), 16);
+      if (!Number.isNaN(num)) {
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+      }
+    }
+  }
+  const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (m) {
+    return [Number(m[1]), Number(m[2]), Number(m[3])];
+  }
+  return fallback;
+}
+
+function blendRgb(fromRgb, toRgb, t) {
+  const r = Math.round(fromRgb[0] + (toRgb[0] - fromRgb[0]) * t);
+  const g = Math.round(fromRgb[1] + (toRgb[1] - fromRgb[1]) * t);
+  const b = Math.round(fromRgb[2] + (toRgb[2] - fromRgb[2]) * t);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
 // 「！」のセット（カード＋丸）を一括描画
 function renderExclamationPose(heroCard, progress, liftY, mode) {
   const p = Math.max(0, Math.min(1, progress));
@@ -218,6 +248,16 @@ function clearCardLayoutStyles(card) {
   card.style.bottom = "";
 }
 
+const CARD_COLOR_PALETTE = [
+  { bg: "#e1306c", fg: "#ffffff" },
+  { bg: "#1d9bf0", fg: "#ffffff" },
+  { bg: "#e5e7eb", fg: "#111111" },
+  { bg: "#5865f2", fg: "#ffffff" },
+  { bg: "#24292f", fg: "#ffffff" },
+  { bg: "#10b981", fg: "#ffffff" },
+  { bg: "#f59e0b", fg: "#ffffff" }
+];
+
 function buildWheelCards(modeIndex) {
   dialWheel.innerHTML = "";
   const mode = modes[modeIndex];
@@ -225,6 +265,12 @@ function buildWheelCards(modeIndex) {
     const card = document.createElement("div");
     card.className = "card-item" + (mode.cardClass ? " " + mode.cardClass : "");
     card.dataset.index = String(idx);
+
+    const palette = item.label === "+"
+      ? { bg: "#e5e7eb", fg: "#111111" }
+      : CARD_COLOR_PALETTE[idx % CARD_COLOR_PALETTE.length];
+    card.style.setProperty("--card-accent", palette.bg);
+    card.style.setProperty("--card-accent-fg", palette.fg);
 
     const label = document.createElement("span");
     label.className = "card-label";
@@ -1196,12 +1242,25 @@ function closeMenu() {
 }
 
 if (domeCloseHint) {
+  let hintDownY = 0;
   domeCloseHint.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
+    hintDownY = e.clientY;
   });
-  domeCloseHint.addEventListener("click", (e) => {
+  domeCloseHint.addEventListener("pointerup", (e) => {
     e.stopPropagation();
-    closeMenu();
+    // 下スワイプ（40px以上）ならドーム全体を閉じる
+    if (e.clientY - hintDownY > 40) {
+      closeMenu();
+      return;
+    }
+    // タップ操作：サブ画面（履歴・設定）ならメニュー一覧へ戻る、トップなら閉じる
+    if (bottomCircle.classList.contains("is-subview")) {
+      playClickTick(940);
+      switchDomeView("dome-menu-main");
+    } else {
+      closeMenu();
+    }
   });
 }
 
@@ -1552,3 +1611,92 @@ dots.forEach((dot) => {
 buildWheelCards(0);
 renderAllCards(1);
 updateCenterTitle(true);
+
+// ==========================================
+// ドームメニュー内部の操作（サブビュー遷移 / 管理者権限 / 2×2カラー切替）
+// ==========================================
+let currentBase = "white";
+let currentColor = "mono";
+let isAdminMode = false;
+
+const domeMenuViews = document.querySelectorAll(".dome-menu-view");
+const domeNavTargets = document.querySelectorAll("[data-menu-target]");
+const adminToggleBtn = document.getElementById("admin-toggle-btn");
+const adminStateBadge = document.getElementById("admin-state-badge");
+const baseBtns = document.querySelectorAll("[data-base]");
+const colorBtns = document.querySelectorAll("[data-color]");
+const historyTabBtns = document.querySelectorAll("[data-history-tab]");
+
+function switchDomeView(viewId) {
+  const isSub = viewId !== "dome-menu-main";
+  bottomCircle.classList.toggle("is-subview", isSub);
+  domeMenuViews.forEach((v) => {
+    v.classList.toggle("active", v.id === viewId);
+  });
+}
+
+const _origCloseMenu = closeMenu;
+closeMenu = function () {
+  _origCloseMenu();
+  setTimeout(() => {
+    switchDomeView("dome-menu-main");
+  }, 260);
+};
+
+domeNavTargets.forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const target = btn.dataset.menuTarget;
+    playClickTick(1140);
+    switchDomeView(`dome-view-${target}`);
+  });
+});
+
+if (adminToggleBtn) {
+  adminToggleBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    isAdminMode = !isAdminMode;
+    adminToggleBtn.classList.toggle("is-active", isAdminMode);
+    if (adminStateBadge) {
+      adminStateBadge.textContent = isAdminMode ? "ON" : "OFF";
+    }
+    phoneFrame.classList.toggle("admin-mode", isAdminMode);
+    playClickTick(isAdminMode ? 1280 : 900);
+  });
+}
+
+// 左側グループ：ホワイト / ブラック
+baseBtns.forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const base = btn.dataset.base;
+    if (!base || base === currentBase) return;
+    currentBase = base;
+
+    baseBtns.forEach((b) => b.classList.toggle("active", b.dataset.base === base));
+    phoneFrame.classList.toggle("theme-black", base === "black");
+    playClickTick(1160);
+  });
+});
+
+// 右側グループ：モノクロ / カラー
+colorBtns.forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const color = btn.dataset.color;
+    if (!color || color === currentColor) return;
+    currentColor = color;
+
+    colorBtns.forEach((b) => b.classList.toggle("active", b.dataset.color === color));
+    phoneFrame.classList.toggle("is-colorful", color === "color");
+    playClickTick(1220);
+  });
+});
+
+historyTabBtns.forEach((btn) => {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    historyTabBtns.forEach((b) => b.classList.toggle("active", b === btn));
+    playClickTick(1050);
+  });
+});

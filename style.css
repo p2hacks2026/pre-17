@@ -718,3 +718,356 @@ body {
   gap: 10px;
   flex-shrink: 0;
 }
+
+/* ==========================================
+   カラーモード変数（ホワイト / ブラック / カラー）
+   ========================================== */
+.phone-frame {
+  --bg-color: #ffffff;
+  --fg-color: #000000;
+  --muted-color: #777777;
+  --subtle-border: #cccccc;
+  --surface-hover: rgba(0, 0, 0, 0.05);
+  background: var(--bg-color);
+  border-color: var(--fg-color);
+  transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.phone-frame.theme-black {
+  --bg-color: #0d0d0d;
+  --fg-color: #ffffff;
+  --muted-color: #999999;
+  --subtle-border: #383838;
+  --surface-hover: rgba(255, 255, 255, 0.08);
+}
+
+.phone-frame .dot {
+  border-color: var(--fg-color);
+  background: var(--bg-color);
+}
+.phone-frame .dot.active {
+  background: var(--fg-color);
+}
+.phone-frame .center-title {
+  color: var(--fg-color);
+}
+.phone-frame .bottom-circle {
+  background: var(--bg-color);
+  border-color: var(--fg-color);
+  color: var(--fg-color);
+}
+.phone-frame .card-item {
+  background: var(--bg-color);
+  border-color: var(--fg-color);
+  color: var(--fg-color);
+}
+.phone-frame .detail-icon-btn,
+.phone-frame .detail-input,
+.phone-frame .detail-textarea,
+.phone-frame .pkg-item-title,
+.phone-frame .pkg-add-trigger,
+.phone-frame .pkg-picker-header,
+.phone-frame .pkg-picker-close,
+.phone-frame .pkg-picker-option-title {
+  color: var(--fg-color);
+}
+.phone-frame .detail-input {
+  border-bottom-color: var(--fg-color);
+}
+.phone-frame .detail-textarea,
+.phone-frame .pkg-stack-wrapper,
+.phone-frame .pkg-add-trigger,
+.phone-frame .pkg-picker-header {
+  border-color: var(--subtle-border);
+}
+.phone-frame .pkg-stack-item,
+.phone-frame .pkg-picker-drawer,
+.phone-frame .pkg-picker-option,
+.phone-frame .pkg-add-trigger {
+  background: var(--bg-color);
+}
+.phone-frame .pkg-stack-item,
+.phone-frame .pkg-picker-option {
+  border-bottom-color: var(--subtle-border);
+}
+.phone-frame .pkg-item-swatch {
+  border-color: var(--fg-color);
+}
+
+/* カラーモード時のカード配色 */
+.phone-frame.is-colorful .card-item:not(.is-expanded) {
+  background: var(--card-accent, #ffffff);
+  border-color: var(--card-accent, #111111);
+  color: var(--card-accent-fg, #111111);
+}
+
+/* ==========================================
+   ドームメニュー内部レイアウト
+   ========================================== */
+.dome-menu-container {
+  position: absolute;
+  bottom: 692px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 340px;
+  height: 390px;
+  font-family: 'Montserrat', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+  color: var(--fg-color);
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease 0s;
+}
+
+.bottom-circle.open .dome-menu-container {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity 0.34s ease 0.18s;
+}
+
+.dome-menu-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 16px 14px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(6px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.dome-menu-view.active {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.dome-nav-list {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  padding: 8px 0;
+  touch-action: pan-y;
+}
+
+.dome-nav-list::-webkit-scrollbar {
+  width: 2px;
+}
+.dome-nav-list::-webkit-scrollbar-thumb {
+  background: var(--subtle-border);
+}
+
+.dome-nav-item {
+  position: relative;
+  background: transparent;
+  border: none;
+  font-family: inherit;
+  font-size: 20px;
+  font-weight: 200;
+  letter-spacing: 0.12em;
+  color: var(--fg-color);
+  cursor: pointer;
+  padding: 6px 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.dome-nav-item:active {
+  opacity: 0.45;
+  transform: scale(0.97);
+}
+
+.dome-state-badge {
+  position: absolute;
+  left: calc(100% - 8px);
+  font-size: 9.5px;
+  font-weight: 300;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border: 1px solid var(--subtle-border);
+  color: var(--muted-color);
+  white-space: nowrap;
+  transition: all 0.2s ease;
+}
+
+.dome-admin-btn.is-active .dome-state-badge {
+  border-color: var(--fg-color);
+  background: var(--fg-color);
+  color: var(--bg-color);
+}
+
+/* 下部：カラーモード3択切替（/ 区切り） */
+.dome-theme-switcher {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 12px 4px;
+}
+
+.dome-theme-btn {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 200;
+  letter-spacing: 0.08em;
+  color: var(--muted-color);
+  padding: 4px 2px;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.dome-theme-btn.active {
+  color: var(--fg-color);
+  font-weight: 300;
+  border-bottom-color: var(--fg-color);
+}
+
+.dome-theme-sep {
+  font-size: 12px;
+  font-weight: 100;
+  color: var(--subtle-border);
+}
+
+/* サブビュー（履歴 / 設定） */
+.dome-subview {
+  justify-content: flex-start;
+  padding-top: 22px;
+}
+
+.dome-subview-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--subtle-border);
+}
+
+.dome-subview-title {
+  font-size: 16px;
+  font-weight: 200;
+  letter-spacing: 0.14em;
+}
+
+.dome-history-tabs {
+  display: flex;
+  gap: 24px;
+  margin-top: 16px;
+}
+
+.dome-tab-btn {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 200;
+  letter-spacing: 0.1em;
+  color: var(--muted-color);
+  padding: 4px 6px;
+  cursor: pointer;
+}
+
+.dome-tab-btn.active {
+  color: var(--fg-color);
+  border-bottom-color: var(--fg-color);
+}
+
+.dome-subview-body {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+}
+
+.dome-empty-text {
+  font-size: 12.5px;
+  font-weight: 200;
+  letter-spacing: 0.08em;
+  color: var(--muted-color);
+}
+
+/* 最下部中央の共通サイン（トップでは「∨」／サブビューでは回転して「‹」になりメニューへ戻る） */
+.dome-close-hint {
+  position: absolute;
+  bottom: 630px;
+  left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  width: 140px;
+  height: 56px;
+  background: transparent;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-color);
+  z-index: 10;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.16s ease 0s, transform 0.16s ease 0s;
+}
+
+.dome-close-hint svg {
+  pointer-events: none;
+}
+
+.bottom-circle.open .dome-close-hint {
+  opacity: 0.75;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+  transition: opacity 0.32s ease 0.22s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
+}
+
+.bottom-circle.open .dome-close-hint:active {
+  opacity: 0.35;
+  transform: translateX(-50%) translateY(2px);
+}
+
+.dome-hint-icon {
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.bottom-circle.is-subview .dome-hint-icon {
+  transform: rotate(90deg);
+}
+
+.pkg-header-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pkg-title-group {
+  flex: 1;
+  min-width: 0;
+}
+
+.pkg-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}

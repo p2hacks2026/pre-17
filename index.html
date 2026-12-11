@@ -30,9 +30,60 @@
 
     <!-- 下部のドーム -->
     <div id="bottom-circle" class="bottom-circle">
+      <!-- ドーム展開時の内部メニュー -->
+      <div id="dome-menu-container" class="dome-menu-container">
+        <!-- トップ一覧ビュー -->
+        <div id="dome-menu-main" class="dome-menu-view active">
+          <nav class="dome-nav-list">
+            <button type="button" class="dome-nav-item" data-menu-target="history">履歴</button>
+            <button type="button" class="dome-nav-item" data-menu-target="settings">設定</button>
+            <button type="button" id="admin-toggle-btn" class="dome-nav-item dome-admin-btn">
+              <span>管理者権限</span>
+              <span id="admin-state-badge" class="dome-state-badge">OFF</span>
+            </button>
+          </nav>
+
+          <!-- 4モード切替（ホワイト / ブラック ｜ モノクロ / カラー） -->
+          <div class="dome-theme-switcher" role="group" aria-label="テーマ切替" style="gap: 6px; white-space: nowrap;">
+            <button type="button" class="dome-theme-btn active" data-base="white" style="font-size: 11.5px;">ホワイト</button>
+            <span class="dome-theme-sep">/</span>
+            <button type="button" class="dome-theme-btn" data-base="black" style="font-size: 11.5px;">ブラック</button>
+            <span class="dome-theme-sep" style="margin: 0 2px;">｜</span>
+            <button type="button" class="dome-theme-btn active" data-color="mono" style="font-size: 11.5px;">モノクロ</button>
+            <span class="dome-theme-sep">/</span>
+            <button type="button" class="dome-theme-btn" data-color="color" style="font-size: 11.5px;">カラー</button>
+          </div>
+        </div>
+
+        <!-- サブビュー：履歴 -->
+        <div id="dome-view-history" class="dome-menu-view dome-subview">
+          <div class="dome-subview-header">
+            <span class="dome-subview-title">履歴</span>
+          </div>
+          <div class="dome-history-tabs">
+            <button type="button" class="dome-tab-btn active" data-history-tab="received">受信</button>
+            <button type="button" class="dome-tab-btn" data-history-tab="sent">送信</button>
+          </div>
+          <div id="dome-history-list" class="dome-subview-body">
+            <div class="dome-empty-text">まだ履歴はありません</div>
+          </div>
+        </div>
+
+        <!-- サブビュー：設定 -->
+        <div id="dome-view-settings" class="dome-menu-view dome-subview">
+          <div class="dome-subview-header">
+            <span class="dome-subview-title">設定</span>
+          </div>
+          <div class="dome-subview-body">
+            <div class="dome-empty-text">設定項目をここに追加します</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 最下部中央の共通サイン -->
       <button type="button" id="dome-close-hint" class="dome-close-hint" aria-label="閉じる">
-        <svg width="24" height="12" viewBox="0 0 24 12" fill="none">
-          <path d="M2 2L12 10L22 2" stroke="#000000" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <svg class="dome-hint-icon" width="24" height="12" viewBox="0 0 24 12" fill="none">
+          <path d="M2 2L12 10L22 2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </button>
     </div>
