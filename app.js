@@ -31,7 +31,48 @@ function playClickTick(freq = 1100) {
   if (navigator.vibrate) navigator.vibrate(8);
 }
 
-// 2つのモードのデータ（横幅は丸と同じ 54px にぴったり統一）
+// URLドメインからサービス名を自動判定する辞書
+const DOMAIN_SERVICE_MAP = [
+  { keywords: ["instagram.com", "instagr.am"], name: "Instagram" },
+  { keywords: ["twitter.com", "x.com"], name: "X" },
+  { keywords: ["youtube.com", "youtu.be"], name: "YouTube" },
+  { keywords: ["line.me"], name: "LINE" },
+  { keywords: ["discord.gg", "discord.com"], name: "Discord" },
+  { keywords: ["github.com"], name: "GitHub" },
+  { keywords: ["tiktok.com"], name: "TikTok" },
+  { keywords: ["facebook.com", "fb.com"], name: "Facebook" },
+  { keywords: ["threads.net"], name: "Threads" },
+  { keywords: ["linkedin.com"], name: "LinkedIn" },
+  { keywords: ["note.com"], name: "note" },
+  { keywords: ["zenn.dev"], name: "Zenn" },
+  { keywords: ["qiita.com"], name: "Qiita" },
+  { keywords: ["figma.com"], name: "Figma" },
+  { keywords: ["notion.so", "notion.site"], name: "Notion" },
+  { keywords: ["spotify.com"], name: "Spotify" }
+];
+
+function detectServiceNameFromUrl(rawUrl) {
+  const trimmed = rawUrl.trim().toLowerCase();
+  if (!trimmed) return "";
+  for (const entry of DOMAIN_SERVICE_MAP) {
+    if (entry.keywords.some((kw) => trimmed.includes(kw))) {
+      return entry.name;
+    }
+  }
+  try {
+    const normalized = trimmed.startsWith("http") ? trimmed : "https://" + trimmed;
+    const host = new URL(normalized).hostname.replace(/^www\./, "");
+    const mainPart = host.split(".")[0];
+    if (mainPart && mainPart.length >= 2) {
+      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1);
+    }
+  } catch (e) {}
+  return "";
+}
+
+// 2つのモードのデータ（各アイテムに id / url / memo を保持）
+let nextAccountId = 5;
+
 const modes = [
   {
     name: "アカウント",
@@ -43,11 +84,11 @@ const modes = [
     baseHeight: 280,
     targetScaleX: 54 / 68,
     items: [
-      { label: "1", title: "Instagram" },
-      { label: "2", title: "Twitter" },
-      { label: "+", title: "アカウントを追加" },
-      { label: "3", title: "Discord" },
-      { label: "4", title: "GitHub" }
+      { id: "acc-1", label: "1", title: "Instagram", url: "https://instagram.com/user_01", memo: "メイン・写真用" },
+      { id: "acc-2", label: "2", title: "Twitter", url: "https://x.com/user_01", memo: "日常つぶやき" },
+      { id: "acc-add", label: "+", title: "アカウントを追加", url: "", memo: "" },
+      { id: "acc-3", label: "3", title: "Discord", url: "https://discord.com/users/000", memo: "ゲーム・通話" },
+      { id: "acc-4", label: "4", title: "GitHub", url: "https://github.com/dev-user", memo: "開発ポートフォリオ" }
     ],
     savedPos: 0
   },
@@ -61,22 +102,33 @@ const modes = [
     baseHeight: 280,
     targetScaleX: 54 / 148,
     items: [
-      { label: "P1", title: "Work" },
-      { label: "P2", title: "SNS Set" },
-      { label: "+", title: "パッケージを追加" },
-      { label: "P3", title: "Private" },
-      { label: "P4", title: "Design" }
+      { id: "pkg-1", label: "P1", title: "Work", accountIds: ["acc-4", "acc-2"] },
+      { id: "pkg-2", label: "P2", title: "SNS Set", accountIds: ["acc-1", "acc-2"] },
+      { id: "pkg-add", label: "+", title: "パッケージを追加", accountIds: [] },
+      { id: "pkg-3", label: "P3", title: "Private", accountIds: ["acc-1", "acc-3"] },
+      { id: "pkg-4", label: "P4", title: "Design", accountIds: ["acc-1"] }
     ],
     savedPos: 0
   }
 ];
+
+// 追加・削除後に番号ラベルを綺麗に振り直す
+function reindexModeLabels(modeIndex) {
+  const mode = modes[modeIndex];
+  let seq = 1;
+  mode.items.forEach((item) => {
+    if (item.label === "+") return;
+    item.label = modeIndex === 0 ? String(seq) : `P${seq}`;
+    seq++;
+  });
+}
 
 // 定数：引っ張り変形 & 着地位置
 const PULL_THRESHOLD = 75;
 const MERGED_CIRCLE_SIZE = 54;
 const MERGED_CIRCLE_BASE_BOTTOM = 130;
 const LANDED_CIRCLE_BOTTOM = 42;
-const TARGET_LANDED_LIFT_Y = MERGED_CIRCLE_BASE_BOTTOM - LANDED_CIRCLE_BOTTOM; // +88px
+const TARGET_LANDED_LIFT_Y = MERGED_CIRCLE_BASE_BOTTOM - LANDED_CIRCLE_BOTTOM;
 
 let currentModeIndex = 0;
 let currentPos = 0;
@@ -121,7 +173,6 @@ function renderExclamationPose(heroCard, progress, liftY, mode) {
   bottomCircle.style.bottom = `${circleBottom}px`;
   bottomCircle.style.transform = `translateX(-50%)`;
 
-  // 四角の高さ比率 0.7、隙間調整 -125、控えめな角丸 8px
   const moveY = -125 * p + liftY;
   const scaleY = 1 - (1 - 0.7) * p;
   const scaleX = 1 - (1 - mode.targetScaleX) * p;
@@ -312,7 +363,7 @@ function startInertiaAndSnap() {
 }
 
 // ==========================================
-// カード詳細展開（scaleを使わずwidth/heightそのものを広げて枠線2pxを維持）
+// カード詳細展開（編集 / 新規追加フォーム）
 // ==========================================
 let isDetailEditing = false;
 let isDetailSwiping = false;
@@ -351,6 +402,369 @@ function renderExpandedInterpolated(card, index, t, mode, extraOffsetY = 0) {
   card.style.opacity = "1";
 }
 
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function buildCardDetailForm(card, cardIdx) {
+  const existing = card.querySelector(".card-detail-form");
+  if (existing) existing.remove();
+
+  const mode = modes[currentModeIndex];
+  const item = mode.items[cardIdx];
+  const isNew = item.label === "+";
+  const isAccountMode = currentModeIndex === 0;
+
+  const form = document.createElement("div");
+  form.className = "card-detail-form";
+
+  form.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+  });
+
+  // ==========================================
+  // パターンA：アカウント詳細・新規追加フォーム
+  // ==========================================
+  if (isAccountMode) {
+    form.innerHTML = `
+      <div class="detail-top-actions">
+        <button type="button" class="detail-icon-btn delete-btn ${isNew ? "hidden" : ""}" aria-label="削除">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button type="button" class="detail-icon-btn save-btn" aria-label="保存">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M4 12.5L9.5 18L20 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="detail-field-group">
+        <label class="detail-field-label">URL</label>
+        <input type="url" class="detail-input url-input" placeholder="https://..." value="${isNew ? "" : escapeHtml(item.url)}" />
+      </div>
+
+      <div class="detail-field-group">
+        <label class="detail-field-label">サービス名</label>
+        <input type="text" class="detail-input title-input" placeholder="例: Instagram" value="${isNew ? "" : escapeHtml(item.title)}" />
+      </div>
+
+      <div class="detail-memo-group">
+        <label class="detail-field-label">メモ</label>
+        <textarea class="detail-textarea memo-input" placeholder="自分用の覚書（任意）">${isNew ? "" : escapeHtml(item.memo)}</textarea>
+      </div>
+    `;
+
+    const urlInput = form.querySelector(".url-input");
+    const titleInput = form.querySelector(".title-input");
+    const memoInput = form.querySelector(".memo-input");
+    const deleteBtn = form.querySelector(".delete-btn");
+    const saveBtn = form.querySelector(".save-btn");
+
+    let isTitleManuallyEdited = !isNew && Boolean(item.title);
+
+    [urlInput, titleInput, memoInput].forEach((el) => {
+      el.addEventListener("focus", () => { isDetailEditing = true; });
+      el.addEventListener("blur", () => {
+        setTimeout(() => {
+          if (!form.contains(document.activeElement)) isDetailEditing = false;
+        }, 100);
+      });
+    });
+
+    titleInput.addEventListener("input", () => {
+      isTitleManuallyEdited = titleInput.value.trim().length > 0;
+    });
+
+    urlInput.addEventListener("input", () => {
+      if (isTitleManuallyEdited) return;
+      const detected = detectServiceNameFromUrl(urlInput.value);
+      if (detected) titleInput.value = detected;
+    });
+
+    saveBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const rawUrl = urlInput.value.trim();
+      let rawTitle = titleInput.value.trim();
+      const rawMemo = memoInput.value.trim();
+
+      if (!rawTitle && rawUrl) rawTitle = detectServiceNameFromUrl(rawUrl);
+
+      if (isNew && !rawUrl && !rawTitle && !rawMemo) {
+        closeCardDetail(0);
+        return;
+      }
+      if (!rawTitle) rawTitle = "Account";
+
+      if (isNew) {
+        mode.items.splice(cardIdx, 0, {
+          id: `acc-${nextAccountId++}`,
+          label: "",
+          title: rawTitle,
+          url: rawUrl,
+          memo: rawMemo
+        });
+        reindexModeLabels(currentModeIndex);
+        closeCardDetail(0, () => {
+          buildWheelCards(currentModeIndex);
+          renderAllCards(1);
+          updateCenterTitle(true);
+        });
+      } else {
+        item.title = rawTitle;
+        item.url = rawUrl;
+        item.memo = rawMemo;
+        updateCenterTitle(true);
+        closeCardDetail(0);
+      }
+    });
+
+    let confirmDeleteTimer = null;
+    deleteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!deleteBtn.classList.contains("confirm-delete")) {
+        deleteBtn.classList.add("confirm-delete");
+        playClickTick(1000);
+        confirmDeleteTimer = setTimeout(() => deleteBtn.classList.remove("confirm-delete"), 2500);
+        return;
+      }
+      if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
+      const removedId = item.id;
+      mode.items.splice(cardIdx, 1);
+      // 削除されたアカウントをパッケージ側の参照からも外す
+      modes[1].items.forEach((pkg) => {
+        if (Array.isArray(pkg.accountIds)) {
+          pkg.accountIds = pkg.accountIds.filter((id) => id !== removedId);
+        }
+      });
+      reindexModeLabels(currentModeIndex);
+      closeCardDetail(0, () => {
+        buildWheelCards(currentModeIndex);
+        renderAllCards(1);
+        updateCenterTitle(true);
+      });
+    });
+
+    card.appendChild(form);
+    return;
+  }
+
+  // ==========================================
+  // パターンB：パッケージ詳細・新規追加（縦積みスタック）
+  // ==========================================
+  let workingAccountIds = isNew ? [] : [...(item.accountIds || [])];
+
+form.innerHTML = `
+    <div class="pkg-header-row">
+      <div class="pkg-title-group">
+        <label class="detail-field-label">パッケージ名</label>
+        <input type="text" class="detail-input title-input" placeholder="例: Work" value="${isNew ? "" : escapeHtml(item.title)}" />
+      </div>
+      <div class="pkg-top-actions">
+        <button type="button" class="detail-icon-btn delete-btn ${isNew ? "hidden" : ""}" aria-label="削除">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button type="button" class="detail-icon-btn save-btn" aria-label="保存">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M4 12.5L9.5 18L20 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="pkg-stack-wrapper">
+      <div class="pkg-stack-list"></div>
+      <button type="button" class="pkg-add-trigger" aria-label="アカウントを追加">＋</button>
+
+      <div class="pkg-picker-drawer">
+        <div class="pkg-picker-header">
+          <span>アカウントを選択</span>
+          <button type="button" class="pkg-picker-close" aria-label="閉じる">×</button>
+        </div>
+        <div class="pkg-picker-list"></div>
+      </div>
+    </div>
+  `;
+
+  const titleInput = form.querySelector(".title-input");
+  const deleteBtn = form.querySelector(".delete-btn");
+  const saveBtn = form.querySelector(".save-btn");
+  const stackList = form.querySelector(".pkg-stack-list");
+  const addTrigger = form.querySelector(".pkg-add-trigger");
+  const pickerDrawer = form.querySelector(".pkg-picker-drawer");
+  const pickerClose = form.querySelector(".pkg-picker-close");
+  const pickerList = form.querySelector(".pkg-picker-list");
+
+  titleInput.addEventListener("focus", () => { isDetailEditing = true; });
+  titleInput.addEventListener("blur", () => {
+    setTimeout(() => {
+      if (!form.contains(document.activeElement)) isDetailEditing = false;
+    }, 100);
+  });
+
+  // 登録済みアカウント一覧（＋以外）を取得
+  const getAvailableAccounts = () => modes[0].items.filter((acc) => acc.label !== "+");
+
+  // 積み重ねリストを描画
+  function renderPackageStack() {
+    stackList.innerHTML = "";
+    const allAccounts = getAvailableAccounts();
+
+    if (workingAccountIds.length === 0) {
+      stackList.innerHTML = `<div class="pkg-empty-hint">下の「＋」からアカウントを追加</div>`;
+      return;
+    }
+
+    workingAccountIds.forEach((accId) => {
+      const acc = allAccounts.find((a) => a.id === accId);
+      if (!acc) return;
+
+      const row = document.createElement("div");
+      row.className = "pkg-stack-item";
+      const memoText = acc.memo ? escapeHtml(acc.memo) : "";
+      const urlText = acc.url ? escapeHtml(acc.url) : "URL未設定";
+
+      row.innerHTML = `
+        <button type="button" class="pkg-item-remove" aria-label="外す">×</button>
+        <div class="pkg-item-main">
+          <div class="pkg-item-swatch"></div>
+          <div class="pkg-item-texts">
+            <div class="pkg-item-title">${escapeHtml(acc.title)}</div>
+            ${memoText ? `<div class="pkg-item-memo">${memoText}</div>` : ""}
+          </div>
+        </div>
+        <div class="pkg-item-url">${urlText}</div>
+      `;
+
+      row.querySelector(".pkg-item-remove").addEventListener("click", (e) => {
+        e.stopPropagation();
+        workingAccountIds = workingAccountIds.filter((id) => id !== accId);
+        playClickTick(950);
+        renderPackageStack();
+      });
+
+      stackList.appendChild(row);
+    });
+  }
+
+  // アカウント選択ドロワーを描画
+  function renderAccountPicker() {
+    pickerList.innerHTML = "";
+    const allAccounts = getAvailableAccounts();
+
+    if (allAccounts.length === 0) {
+      pickerList.innerHTML = `<div class="pkg-empty-hint">追加できるアカウントがありません</div>`;
+      return;
+    }
+
+    allAccounts.forEach((acc) => {
+      const alreadyAdded = workingAccountIds.includes(acc.id);
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.className = "pkg-picker-option" + (alreadyAdded ? " is-added" : "");
+      opt.disabled = alreadyAdded;
+
+      const subText = [acc.memo, acc.url].filter(Boolean).join(" / ") || "詳細なし";
+      opt.innerHTML = `
+        <div class="pkg-item-swatch" style="width:26px;height:26px;"></div>
+        <div class="pkg-picker-option-info">
+          <div class="pkg-picker-option-title">${escapeHtml(acc.title)}${alreadyAdded ? "（追加済み）" : ""}</div>
+          <div class="pkg-picker-option-sub">${escapeHtml(subText)}</div>
+        </div>
+      `;
+
+      opt.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (alreadyAdded) return;
+        workingAccountIds.push(acc.id);
+        playClickTick(1200);
+        pickerDrawer.classList.remove("open");
+        renderPackageStack();
+        // 一番下までスクロールして追加された項目を見せる
+        requestAnimationFrame(() => {
+          stackList.scrollTop = stackList.scrollHeight;
+        });
+      });
+
+      pickerList.appendChild(opt);
+    });
+  }
+
+  addTrigger.addEventListener("click", (e) => {
+    e.stopPropagation();
+    playClickTick(1100);
+    renderAccountPicker();
+    pickerDrawer.classList.add("open");
+  });
+
+  pickerClose.addEventListener("click", (e) => {
+    e.stopPropagation();
+    pickerDrawer.classList.remove("open");
+  });
+
+  // 保存（✓）ボタン
+  saveBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    let rawTitle = titleInput.value.trim();
+
+    if (isNew && !rawTitle && workingAccountIds.length === 0) {
+      closeCardDetail(0);
+      return;
+    }
+    if (!rawTitle) rawTitle = "Package";
+
+    if (isNew) {
+      mode.items.splice(cardIdx, 0, {
+        id: `pkg-${Date.now()}`,
+        label: "",
+        title: rawTitle,
+        accountIds: workingAccountIds
+      });
+      reindexModeLabels(currentModeIndex);
+      closeCardDetail(0, () => {
+        buildWheelCards(currentModeIndex);
+        renderAllCards(1);
+        updateCenterTitle(true);
+      });
+    } else {
+      item.title = rawTitle;
+      item.accountIds = workingAccountIds;
+      updateCenterTitle(true);
+      closeCardDetail(0);
+    }
+  });
+
+  // 削除（ゴミ箱）ボタン
+  let confirmDeleteTimer = null;
+  deleteBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!deleteBtn.classList.contains("confirm-delete")) {
+      deleteBtn.classList.add("confirm-delete");
+      playClickTick(1000);
+      confirmDeleteTimer = setTimeout(() => deleteBtn.classList.remove("confirm-delete"), 2500);
+      return;
+    }
+    if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
+    mode.items.splice(cardIdx, 1);
+    reindexModeLabels(currentModeIndex);
+    closeCardDetail(0, () => {
+      buildWheelCards(currentModeIndex);
+      renderAllCards(1);
+      updateCenterTitle(true);
+    });
+  });
+
+  renderPackageStack();
+  card.appendChild(form);
+}
+
 function openCardDetail(cardIdx) {
   if (isTransitioning || isDetailOpen || isMenuOpen || isSendingStep1) return;
   const mode = modes[currentModeIndex];
@@ -373,6 +787,8 @@ function openCardDetail(cardIdx) {
   currentPos = Math.round(currentPos) - tappedRel;
   modes[currentModeIndex].savedPos = currentPos;
   lastDetent = Math.round(currentPos);
+
+  buildCardDetailForm(card, cardIdx);
 
   playClickTick(1280);
   phoneFrame.classList.add("detail-open");
@@ -400,6 +816,7 @@ function openCardDetail(cardIdx) {
     } else {
       renderExpandedInterpolated(card, cardIdx, 1, mode);
       detailBackdrop.classList.add("active");
+      card.classList.add("form-ready");
       isTransitioning = false;
     }
   }
@@ -407,10 +824,14 @@ function openCardDetail(cardIdx) {
   requestAnimationFrame(animateOpen);
 }
 
-function closeCardDetail(fromOffsetY = 0) {
+function closeCardDetail(fromOffsetY = 0, onClosedCallback = null) {
   if (!isDetailOpen || isTransitioning) return;
   isTransitioning = true;
   isDetailSwiping = false;
+
+  if (document.activeElement && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
 
   const mode = modes[currentModeIndex];
   const total = cardElements.length;
@@ -420,6 +841,7 @@ function closeCardDetail(fromOffsetY = 0) {
   playClickTick(920);
   detailBackdrop.classList.remove("active");
   phoneFrame.classList.remove("detail-open");
+  card.classList.remove("form-ready");
   card.classList.remove("is-expanded");
 
   const maxSpread = currentModeIndex === 0 ? 1.0 : 0.31;
@@ -442,6 +864,8 @@ function closeCardDetail(fromOffsetY = 0) {
     if (rawT < 1) {
       requestAnimationFrame(animateClose);
     } else {
+      const form = card.querySelector(".card-detail-form");
+      if (form) form.remove();
       clearCardLayoutStyles(card);
       expandedCardIndex = -1;
       isDetailOpen = false;
@@ -449,6 +873,9 @@ function closeCardDetail(fromOffsetY = 0) {
       bottomSwipeZone.classList.remove("hidden");
       renderAllCards(1);
       isTransitioning = false;
+      if (typeof onClosedCallback === "function") {
+        onClosedCallback();
+      }
     }
   }
 
@@ -910,7 +1337,6 @@ function handleStagePointerEnd(e) {
     return;
   }
 
-// ドラッグせずにカードをタップした場合 → 「+」も含めて詳細四角を展開
   if (tappedCard) {
     const cardIdx = Number(tappedCard.dataset.index);
     const item = modes[currentModeIndex].items[cardIdx];
@@ -1081,15 +1507,15 @@ bottomSwipeZone.addEventListener("pointercancel", () => {
 
 dots.forEach((dot) => {
   dot.addEventListener("click", () => {
-    if (isMenuOpen || isSendingStep1 || isDetailOpen) return;
+    if (isMenuOpen || isSendingStep1 || isDetailOpen || isTransitioning) return;
     const targetPage = Number(dot.dataset.page);
     if (targetPage === currentModeIndex) return;
-    const dir = targetPage > currentModeIndex ? -1 : 1;
-    switchModeWithWave(targetPage, dir);
+    const direction = targetPage > currentModeIndex ? -1 : 1;
+    switchModeWithWave(targetPage, direction);
   });
 });
 
-// 初期表示
+// 初期描画
 buildWheelCards(0);
 renderAllCards(1);
 updateCenterTitle(true);
