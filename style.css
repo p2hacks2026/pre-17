@@ -1071,3 +1071,98 @@ body {
   gap: 10px;
   flex-shrink: 0;
 }
+
+/* ==========================================
+   カラーモード時：中央カードの色を下部メニュー（ドーム）全体に反映
+   ========================================== */
+.phone-frame .bottom-circle {
+  transition:
+    width 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease;
+}
+
+.phone-frame .bottom-circle.pulling {
+  transition:
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease;
+}
+
+.phone-frame .bottom-circle.attached {
+  transition:
+    width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.25s ease,
+    border-color 0.25s ease,
+    color 0.25s ease;
+}
+
+/* ドーム全体の色と文字色変数を中央カードに同期 */
+.phone-frame.is-colorful .bottom-circle {
+  --fg-color: var(--active-accent-fg, #ffffff);
+  --bg-color: var(--active-accent, #ffffff);
+  --muted-color: var(--active-accent-fg, #ffffff);
+  --subtle-border: color-mix(in srgb, var(--active-accent-fg, #ffffff) 32%, transparent);
+  background: var(--active-accent, #ffffff);
+  border-color: var(--active-accent, #111111);
+  color: var(--active-accent-fg, #ffffff);
+}
+
+/* 非アクティブなタブやボタンは少し透明度を落として階層を表現 */
+.phone-frame.is-colorful .bottom-circle .dome-theme-btn:not(.active),
+.phone-frame.is-colorful .bottom-circle .dome-tab-btn:not(.active) {
+  opacity: 0.55;
+}
+
+/* ==========================================
+   カラーモード時：編集（詳細展開）画面の差し色アクセント
+   ========================================== */
+/* 展開カードの外枠・ラベルをカード固有色に（右上の✓とゴミ箱は通常色のまま） */
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) {
+  border-color: var(--card-accent, var(--fg-color));
+}
+
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) .detail-field-label {
+  color: var(--card-accent, var(--fg-color));
+}
+
+/* URL・サービス名の下線、メモ欄の外枠、パッケージ一覧の枠線もすべてカード色に統一 */
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) .detail-input,
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) .detail-textarea,
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) .pkg-stack-wrapper,
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) .pkg-add-trigger,
+.phone-frame.is-colorful .card-item.is-expanded:not(.is-add-card) .pkg-picker-header {
+  border-color: var(--card-accent, var(--fg-color));
+}
+
+/* 例外：ブラックモード × 黒系カード（GitHubなど）は背景に沈まないよう枠・ラベルを白に反転 */
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent {
+  border-color: var(--fg-color);
+}
+
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent .detail-field-label {
+  color: var(--fg-color);
+}
+
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent .detail-input,
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent .detail-textarea,
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent .pkg-stack-wrapper,
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent .pkg-add-trigger,
+.phone-frame.theme-black.is-colorful .card-item.is-expanded.is-dark-accent .pkg-picker-header {
+  border-color: var(--fg-color);
+}
+
+/* パッケージ内・選択ドロワーの左スウォッチに各アカウントの固有色を灯す */
+.phone-frame.is-colorful .pkg-item-swatch {
+  background: var(--swatch-color, var(--bg-color));
+  border-color: var(--swatch-color, var(--fg-color));
+}
+/* ブラックモード時は黒スウォッチの輪郭だけうっすら白く縁取って視認性を確保 */
+.phone-frame.theme-black.is-colorful .pkg-item-swatch {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}

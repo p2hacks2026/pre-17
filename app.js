@@ -258,19 +258,42 @@ const CARD_COLOR_PALETTE = [
   { bg: "#f59e0b", fg: "#ffffff" }
 ];
 
+// モード内のインデックスからカードのアクセント色を取得
+function getItemAccentColor(modeIndex, itemIndex) {
+  const mode = modes[modeIndex];
+  const item = mode && mode.items[itemIndex];
+  if (!item || item.label === "+") {
+    return { bg: "#e5e7eb", fg: "#111111" };
+  }
+  return CARD_COLOR_PALETTE[itemIndex % CARD_COLOR_PALETTE.length];
+}
+
+// アカウントIDから固有色（#hex）を取得（パッケージ内スウォッチ用）
+function getAccountColorById(accId) {
+  const idx = modes[0].items.findIndex((a) => a.id === accId);
+  if (idx === -1) return "";
+  return getItemAccentColor(0, idx).bg;
+}
+
 function buildWheelCards(modeIndex) {
   dialWheel.innerHTML = "";
   const mode = modes[modeIndex];
   cardElements = mode.items.map((item, idx) => {
     const card = document.createElement("div");
     card.className = "card-item" + (mode.cardClass ? " " + mode.cardClass : "");
+    if (item.label === "+") card.classList.add("is-add-card");
     card.dataset.index = String(idx);
 
-    const palette = item.label === "+"
-      ? { bg: "#e5e7eb", fg: "#111111" }
-      : CARD_COLOR_PALETTE[idx % CARD_COLOR_PALETTE.length];
+    const palette = getItemAccentColor(modeIndex, idx);
     card.style.setProperty("--card-accent", palette.bg);
     card.style.setProperty("--card-accent-fg", palette.fg);
+
+    // 輝度が極端に暗い色（黒系）は編集枠用アクセントにフラグを付与
+    const rgb = parseColorToRgb(palette.bg, [255, 255, 255]);
+    const luminance = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+    if (luminance < 0.25) {
+      card.classList.add("is-dark-accent");
+    }
 
     const label = document.createElement("span");
     label.className = "card-label";
@@ -301,12 +324,30 @@ function getCenterCardIndex() {
 let displayedTitleText = "";
 let titleSwitchTimer = null;
 
+// 背景色（#hex）の明るさから、見やすい文字色（白 or 黒）を自動判定
+function getAutoContrastColor(hexColor) {
+  const rgb = parseColorToRgb(hexColor, [255, 255, 255]);
+  const luminance = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+  return luminance < 0.58 ? "#ffffff" : "#111111";
+}
+
 function updateCenterTitle(immediate = false) {
   if (!centerTitle) return;
   const mode = modes[currentModeIndex];
   const centerIdx = getCenterCardIndex();
   const item = mode.items[centerIdx];
   const nextTitle = item && item.title ? item.title : "";
+
+  // アクティブカードの色と、自動判定した最適な文字色を同期
+  const activeCard = cardElements[centerIdx];
+  if (activeCard) {
+    const accent = activeCard.style.getPropertyValue("--card-accent").trim();
+    if (accent) {
+      const autoFg = getAutoContrastColor(accent);
+      phoneFrame.style.setProperty("--active-accent", accent);
+      phoneFrame.style.setProperty("--active-accent-fg", autoFg);
+    }
+  }
 
   if (nextTitle === displayedTitleText && !immediate) return;
   displayedTitleText = nextTitle;
@@ -676,11 +717,12 @@ form.innerHTML = `
       row.className = "pkg-stack-item";
       const memoText = acc.memo ? escapeHtml(acc.memo) : "";
       const urlText = acc.url ? escapeHtml(acc.url) : "URL未設定";
+      const swatchColor = getAccountColorById(acc.id);
 
       row.innerHTML = `
         <button type="button" class="pkg-item-remove" aria-label="外す">×</button>
         <div class="pkg-item-main">
-          <div class="pkg-item-swatch"></div>
+          <div class="pkg-item-swatch" style="--swatch-color: ${swatchColor};"></div>
           <div class="pkg-item-texts">
             <div class="pkg-item-title">${escapeHtml(acc.title)}</div>
             ${memoText ? `<div class="pkg-item-memo">${memoText}</div>` : ""}
@@ -1616,7 +1658,7 @@ updateCenterTitle(true);
 // ドームメニュー内部の操作（サブビュー遷移 / 管理者権限 / 2×2カラー切替）
 // ==========================================
 let currentBase = "white";
-let currentColor = "mono";
+let currentColor = "color";
 let isAdminMode = false;
 
 const domeMenuViews = document.querySelectorAll(".dome-menu-view");
