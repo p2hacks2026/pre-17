@@ -1215,6 +1215,11 @@ function handleExclamationSwipeEnd(e) {
       renderExclamationPose(heroCard, 1, TARGET_LANDED_LIFT_Y, modes[currentModeIndex]);
       setTimeout(() => heroCard.classList.remove("hero-resetting"), 350);
     }
+
+    // スワイプせずに丸をタップした場合 → 仮置きの同時押し通信を開始
+    if (Math.abs(excDeltaY) < 12 && typeof startMockPeerHandshake === "function") {
+      startMockPeerHandshake();
+    }
   }
 }
 
@@ -1742,3 +1747,289 @@ historyTabBtns.forEach((btn) => {
     playClickTick(1050);
   });
 });
+
+// ==========================================
+// 仮置き：丸の同時押し通信 → 相手確認ポップアップ → 次の場面（回転＆送信）
+// ==========================================
+let isMockConnecting = false;
+let isPeerConfirmOpen = false;
+let mockConnectTimer = null;
+
+const peerConfirmModal = document.getElementById("peer-confirm-modal");
+const peerConfirmName = document.getElementById("peer-confirm-name");
+const peerConfirmSub = document.getElementById("peer-confirm-sub");
+const peerConfirmYesBtn = document.getElementById("peer-confirm-yes");
+const peerConfirmNoBtn = document.getElementById("peer-confirm-no");
+const sendCompleteToast = document.getElementById("send-complete-toast");
+
+// ★ 将来、実際の通信・同時押し判定ができたらこの中身を差し替える
+function startMockPeerHandshake() {
+  if (!isSendingStep1 || isTransitioning || isMockConnecting || isPeerConfirmOpen) return;
+  isMockConnecting = true;
+  phoneFrame.classList.add("is-connecting");
+  playClickTick(1260);
+
+  // 0.55秒後に「通信成立（仮）」として相手確認ポップアップを表示
+  mockConnectTimer = setTimeout(() => {
+    isMockConnecting = false;
+    phoneFrame.classList.remove("is-connecting");
+    if (!isSendingStep1) return;
+    openPeerConfirmModal({
+      peerName: "相手端末 #02（仮）",
+      peerNote: "合言葉・近接通信（仮置き）"
+    });
+  }, 550);
+}
+
+function openPeerConfirmModal(mockPeerData) {
+  if (!peerConfirmModal) return;
+  isPeerConfirmOpen = true;
+  playClickTick(1340);
+
+  const mode = modes[currentModeIndex];
+  const item = mode.items[activeCenterIndex];
+  const itemTitle = item ? item.title : "データ";
+
+  if (peerConfirmName) {
+    peerConfirmName.textContent = mockPeerData.peerName || "相手ユーザー（仮）";
+  }
+  if (peerConfirmSub) {
+    peerConfirmSub.textContent = `「${itemTitle}」をこの相手に送信しますか？`;
+  }
+
+  peerConfirmModal.classList.add("open");
+  peerConfirmModal.setAttribute("aria-hidden", "false");
+}
+
+function closePeerConfirmModal() {
+  if (!peerConfirmModal) return;
+  isPeerConfirmOpen = false;
+  peerConfirmModal.classList.remove("open");
+  peerConfirmModal.setAttribute("aria-hidden", "true");
+}
+
+// 「いいえ」を押したとき：ポップアップを閉じてレーダー待機画面に戻る
+if (peerConfirmNoBtn) {
+  peerConfirmNoBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    playClickTick(900);
+    closePeerConfirmModal();
+  });
+}
+
+// 「はい」を押したとき：ポップアップを閉じて次の場面（！が回転してiになり送信飛翔）へ移行
+if (peerConfirmYesBtn) {
+  peerConfirmYesBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    playClickTick(1420);
+    closePeerConfirmModal();
+    proceedToNextSendScene();
+  });
+}
+
+// ==========================================
+// 次の場面（ステップ2）：「！」が180度回転して「i」になり、その場でピタッと停止
+// ==========================================
+let isSendingStep2 = false;
+let isLaunchingI = false;
+let launchStartY = 0;
+let launchDeltaY = 0;
+
+// 回転開始時に実測した「！」の幾何学パラメータを保持
+let cachedExclamationGeometry = null;
+
+// 現在の「！」着地ポーズを基準に描画（extraFlyY で上方向へのスワイプ移動にも対応）
+function renderRotatedIPose(heroCard, angleDeg, extraFlyY = 0, mode = modes[currentModeIndex]) {
+  renderExclamationPose(heroCard, 1, TARGET_LANDED_LIFT_Y - extraFlyY, mode);
+}
+
+// 認証モーダルで「はい」を押した後：形を変えず「！」単品のまま綺麗に映る画面へ移行
+function proceedToNextSendScene() {
+  if (!isSendingStep1 || isTransitioning) return;
+  isSendingStep1 = false;
+
+  phoneFrame.classList.remove("sending-step1");
+  phoneFrame.classList.add("sending-step2");
+
+  const mode = modes[currentModeIndex];
+  const heroCard = cardElements[activeCenterIndex];
+
+  // 着地時の「！」（棒＋丸）の正しい位置とクラスをそのまま維持
+  clearPullCircleInlineStyles();
+  bottomCircle.classList.remove("pulling");
+  bottomCircle.classList.add("attached");
+  if (heroCard) {
+    renderExclamationPose(heroCard, 1, TARGET_LANDED_LIFT_Y, mode);
+  }
+
+  isSendingStep2 = true;
+  isTransitioning = false;
+  exclamationHitZone.classList.add("active", "is-step2");
+}
+
+// ==========================================
+// ステップ2（「i」停止状態）：ユーザー自身が指で上スワイプして送り出す操作
+// ==========================================
+exclamationHitZone.addEventListener("pointerdown", (e) => {
+  if (!isSendingStep2 || isTransitioning) return;
+  isLaunchingI = true;
+  launchStartY = e.clientY;
+  launchDeltaY = 0;
+  exclamationHitZone.setPointerCapture(e.pointerId);
+});
+
+exclamationHitZone.addEventListener("pointermove", (e) => {
+  if (!isLaunchingI || !isSendingStep2 || isTransitioning) return;
+  launchDeltaY = e.clientY - launchStartY;
+  const heroCard = cardElements[activeCenterIndex];
+
+  if (launchDeltaY < 0) {
+    // 指で上に押し上げた分だけ「i」が追従して持ち上がる
+    const upDist = Math.min(260, -launchDeltaY * 0.95);
+    renderRotatedIPose(heroCard, 180, upDist, modes[currentModeIndex]);
+  } else {
+    // 下に引いた場合は少しだけ抵抗しながら下がる（キャンセル予兆）
+    const downDist = -Math.min(36, launchDeltaY * 0.45);
+    renderRotatedIPose(heroCard, 180, downDist, modes[currentModeIndex]);
+  }
+});
+
+function handleStep2PointerEnd(e) {
+  if (!isLaunchingI) return;
+  isLaunchingI = false;
+  if (e && e.pointerId !== undefined && exclamationHitZone.hasPointerCapture(e.pointerId)) {
+    exclamationHitZone.releasePointerCapture(e.pointerId);
+  }
+
+  const heroCard = cardElements[activeCenterIndex];
+  const mode = modes[currentModeIndex];
+
+  // 上へ 55px 以上スワイプしたら送り出し発射！
+  if (launchDeltaY <= -55) {
+    const currentUp = Math.min(260, -launchDeltaY * 0.95);
+    launchIUpwardAndComplete(currentUp);
+    return;
+  }
+
+  // 下へ 45px 以上スワイプしたら送信をキャンセルして元のダイヤルへ戻る
+  if (launchDeltaY >= 45) {
+    cancelFromSendingStep2();
+    return;
+  }
+
+  // 途中で離した場合は「i」の定位置にバネのように戻る
+  const startOffset = launchDeltaY < 0
+    ? Math.min(260, -launchDeltaY * 0.95)
+    : -Math.min(36, launchDeltaY * 0.45);
+  const springDur = 240;
+  const springStart = performance.now();
+
+  function springBackI(now) {
+    const t = Math.min(1, (now - springStart) / springDur);
+    const easeOut = 1 - Math.pow(1 - t, 3);
+    renderRotatedIPose(heroCard, 180, startOffset * (1 - easeOut), mode);
+    if (t < 1) requestAnimationFrame(springBackI);
+  }
+  requestAnimationFrame(springBackI);
+}
+
+exclamationHitZone.addEventListener("pointerup", handleStep2PointerEnd);
+exclamationHitZone.addEventListener("pointercancel", handleStep2PointerEnd);
+
+// 指で上スワイプされた「i」を画面上部へ送り出し、送信完了後に元の画面へ戻す
+function launchIUpwardAndComplete(startUpY) {
+  isTransitioning = true;
+  isSendingStep2 = false;
+  exclamationHitZone.classList.remove("active", "is-step2");
+  playClickTick(1520);
+
+  const heroCard = cardElements[activeCenterIndex];
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const launchDur = 420;
+  const startTime = performance.now();
+
+  function stepLaunch(now) {
+    const rawT = Math.min(1, (now - startTime) / launchDur);
+    const easeOut = 1 - Math.pow(1 - rawT, 2.4);
+    const flyY = startUpY + (780 - startUpY) * easeOut;
+    const fade = rawT < 0.55 ? 1 : Math.max(0, 1 - (rawT - 0.55) / 0.45);
+
+    renderRotatedIPose(heroCard, 180, flyY, mode);
+    if (heroCard) heroCard.style.opacity = String(fade);
+    bottomCircle.style.opacity = String(fade);
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepLaunch);
+    } else {
+      if (sendCompleteToast) {
+        sendCompleteToast.classList.add("show");
+        setTimeout(() => sendCompleteToast.classList.remove("show"), 1300);
+      }
+
+      setTimeout(() => {
+        clearPullCircleInlineStyles();
+        bottomCircle.style.opacity = "";
+        bottomCircle.classList.remove("pulling");
+        resetHeroCardBorder(heroCard);
+        phoneFrame.classList.remove("sending-step2");
+        bottomSwipeZone.classList.remove("hidden");
+
+        activeCenterIndex = -1;
+        pullProgress = 0;
+        liftOffsetY = 0;
+        currentExcLiftY = TARGET_LANDED_LIFT_Y;
+
+        cardElements.forEach((card, i) => {
+          renderSingleCard(card, i, total, currentPos, 1, mode);
+        });
+        isTransitioning = false;
+      }, 320);
+    }
+  }
+
+  requestAnimationFrame(stepLaunch);
+}
+
+// ステップ2（「i」状態）から下スワイプでキャンセルして元のダイヤル画面へ戻る
+function cancelFromSendingStep2() {
+  isTransitioning = true;
+  isSendingStep2 = false;
+  exclamationHitZone.classList.remove("active", "is-step2");
+  phoneFrame.classList.remove("sending-step2");
+  bottomSwipeZone.classList.remove("hidden");
+  playClickTick(920);
+
+  const heroCard = cardElements[activeCenterIndex];
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const dur = 340;
+  const startTime = performance.now();
+
+  function stepCancel(now) {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    renderExclamationPose(heroCard, 1 - easeOut, TARGET_LANDED_LIFT_Y * (1 - easeOut), mode);
+    cardElements.forEach((card, i) => {
+      if (i === activeCenterIndex) return;
+      renderSingleCard(card, i, total, currentPos, easeOut, mode);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepCancel);
+    } else {
+      clearPullCircleInlineStyles();
+      bottomCircle.classList.remove("pulling");
+      resetHeroCardBorder(heroCard);
+      activeCenterIndex = -1;
+      pullProgress = 0;
+      liftOffsetY = 0;
+      currentExcLiftY = TARGET_LANDED_LIFT_Y;
+      renderAllCards(1);
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(stepCancel);
+}

@@ -91,8 +91,25 @@
     <!-- 下部スワイプ・タップ当たり判定 -->
     <div id="bottom-swipe-zone" class="bottom-swipe-zone"></div>
 
-    <!-- 着地後の「！」下スワイプ当たり判定 -->
+    <!-- 着地後の「！」下スワイプ＆丸タップ当たり判定 -->
     <div id="exclamation-hit-zone" class="exclamation-hit-zone"></div>
+
+    <!-- 仮置き：相手確認ポップアップモーダル -->
+    <div id="peer-confirm-modal" class="peer-confirm-modal" aria-hidden="true">
+      <div class="peer-confirm-card">
+        <div class="peer-confirm-kicker">送信先の確認（仮置き）</div>
+        <div class="peer-confirm-avatar" id="peer-confirm-avatar"></div>
+        <div class="peer-confirm-name" id="peer-confirm-name">相手ユーザー（仮）</div>
+        <div class="peer-confirm-sub" id="peer-confirm-sub">この相手に「Instagram」を送信しますか？</div>
+        <div class="peer-confirm-actions">
+          <button type="button" id="peer-confirm-no" class="peer-confirm-btn is-no">いいえ</button>
+          <button type="button" id="peer-confirm-yes" class="peer-confirm-btn is-yes">はい</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 次の場面（送信完了）の仮メッセージ -->
+    <div id="send-complete-toast" class="send-complete-toast">送信完了</div>
   </div>
 
   <script src="app.js"></script>
