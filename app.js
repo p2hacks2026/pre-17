@@ -1308,6 +1308,28 @@ dialStage.addEventListener("pointermove", (e) => {
   updateWheel(detentedPos);
 });
 
+// 指定した位置へ滑らかにスナップ移動（左右カードタップ用）
+function snapToTargetPos(targetPos) {
+  if (snapAnimId) {
+    cancelAnimationFrame(snapAnimId);
+    snapAnimId = null;
+  }
+  velocity = 0;
+
+  function step() {
+    const diff = targetPos - currentPos;
+    if (Math.abs(diff) < 0.005) {
+      updateWheel(targetPos);
+      snapAnimId = null;
+      return;
+    }
+    updateWheel(currentPos + diff * 0.24);
+    snapAnimId = requestAnimationFrame(step);
+  }
+
+  snapAnimId = requestAnimationFrame(step);
+}
+
 function handleStagePointerEnd(e) {
   if (startX === 0 && startY === 0) return;
   if (e && e.pointerId !== undefined && dialStage.hasPointerCapture(e.pointerId)) {
@@ -1337,11 +1359,22 @@ function handleStagePointerEnd(e) {
     return;
   }
 
+  // ドラッグせずにカードをタップした場合
   if (tappedCard) {
     const cardIdx = Number(tappedCard.dataset.index);
-    const item = modes[currentModeIndex].items[cardIdx];
-    if (item) {
-      openCardDetail(cardIdx);
+    const total = cardElements.length;
+    const snappedPos = Math.round(currentPos);
+    const tappedRel = Math.round(wrapSlot((cardIdx - 1) + snappedPos, total));
+
+    if (tappedRel !== 0) {
+      // 左右にあるカードをタップ → まず中央へ回転させる
+      snapToTargetPos(snappedPos - tappedRel);
+    } else {
+      // すでに中央にあるカードをタップ → 詳細四角を展開
+      const item = modes[currentModeIndex].items[cardIdx];
+      if (item) {
+        openCardDetail(cardIdx);
+      }
     }
   }
 }
