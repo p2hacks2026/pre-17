@@ -970,7 +970,10 @@ function closeCardDetail(fromOffsetY = 0, onClosedCallback = null) {
   requestAnimationFrame(animateClose);
 }
 
+let detailPointerId = null;
+
 detailBackdrop.addEventListener("pointerdown", (e) => {
+  if (detailPointerId !== null) return;
   if (!isDetailOpen || isTransitioning) return;
   const card = cardElements[expandedCardIndex];
   if (!card) return;
@@ -989,6 +992,7 @@ detailBackdrop.addEventListener("pointerdown", (e) => {
 
   if (isDetailEditing) return;
 
+  detailPointerId = e.pointerId;
   isDetailSwiping = true;
   detailSwipeStartX = e.clientX;
   detailSwipeStartY = e.clientY;
@@ -997,6 +1001,7 @@ detailBackdrop.addEventListener("pointerdown", (e) => {
 });
 
 detailBackdrop.addEventListener("pointermove", (e) => {
+  if (e.pointerId !== detailPointerId) return;
   if (!isDetailSwiping || !isDetailOpen || isTransitioning) return;
   const dx = e.clientX - detailSwipeStartX;
   const dy = e.clientY - detailSwipeStartY;
@@ -1013,9 +1018,11 @@ detailBackdrop.addEventListener("pointermove", (e) => {
 });
 
 function handleDetailSwipeEnd(e) {
+  if (e.pointerId !== detailPointerId) return;
+  detailPointerId = null;
   if (!isDetailSwiping) return;
   isDetailSwiping = false;
-  if (e && e.pointerId !== undefined && detailBackdrop.hasPointerCapture(e.pointerId)) {
+  if (detailBackdrop.hasPointerCapture(e.pointerId)) {
     detailBackdrop.releasePointerCapture(e.pointerId);
   }
 
@@ -1167,8 +1174,12 @@ function resetFromSendingStep1() {
 // ==========================================
 // 着地後の「！」周辺エリアの下スワイプ操作
 // ==========================================
+let excPointerId = null;
+
 exclamationHitZone.addEventListener("pointerdown", (e) => {
+  if (excPointerId !== null) return;
   if (!isSendingStep1 || isTransitioning) return;
+  excPointerId = e.pointerId;
   isExclamationSwiping = true;
   excStartY = e.clientY;
   excDeltaY = 0;
@@ -1184,6 +1195,7 @@ exclamationHitZone.addEventListener("pointerdown", (e) => {
 });
 
 exclamationHitZone.addEventListener("pointermove", (e) => {
+  if (e.pointerId !== excPointerId) return;
   if (!isExclamationSwiping || !isSendingStep1 || isTransitioning) return;
   excDeltaY = e.clientY - excStartY;
   const downPull = Math.max(0, excDeltaY);
@@ -1196,9 +1208,11 @@ exclamationHitZone.addEventListener("pointermove", (e) => {
 });
 
 function handleExclamationSwipeEnd(e) {
+  if (e.pointerId !== excPointerId) return;
+  excPointerId = null;
   if (!isExclamationSwiping) return;
   isExclamationSwiping = false;
-  if (e && e.pointerId !== undefined && exclamationHitZone.hasPointerCapture(e.pointerId)) {
+  if (exclamationHitZone.hasPointerCapture(e.pointerId)) {
     exclamationHitZone.releasePointerCapture(e.pointerId);
   }
 
@@ -1324,8 +1338,11 @@ bottomCircle.addEventListener("pointerup", (e) => {
 // ダイヤルの回転操作 & 中央カードの上引っ張り & タップ展開操作
 // ==========================================
 let pointerDownTargetCard = null;
+let dialPointerId = null;
 
 dialStage.addEventListener("pointerdown", (e) => {
+  // すでに1本目の指で操作中なら、2本目以降の指は無視する
+  if (dialPointerId !== null) return;
   if (isTransitioning || isSendingStep1 || isDetailOpen) return;
   if (isMenuOpen) {
     closeMenu();
@@ -1336,6 +1353,7 @@ dialStage.addEventListener("pointerdown", (e) => {
     snapAnimId = null;
   }
 
+  dialPointerId = e.pointerId;
   pointerDownTargetCard = e.target.closest(".card-item");
   dragAxis = null;
   startX = e.clientX;
@@ -1350,7 +1368,7 @@ dialStage.addEventListener("pointerdown", (e) => {
 });
 
 dialStage.addEventListener("pointermove", (e) => {
-  if (startX === 0 && startY === 0) return;
+  if (e.pointerId !== dialPointerId) return;
   if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
 
   const deltaX = e.clientX - startX;
@@ -1432,7 +1450,9 @@ function snapToTargetPos(targetPos) {
 }
 
 function handleStagePointerEnd(e) {
-  if (startX === 0 && startY === 0) return;
+  if (e.pointerId !== dialPointerId) return;
+  dialPointerId = null;
+
   if (e && e.pointerId !== undefined && dialStage.hasPointerCapture(e.pointerId)) {
     dialStage.releasePointerCapture(e.pointerId);
   }
@@ -1460,7 +1480,6 @@ function handleStagePointerEnd(e) {
     return;
   }
 
-  // ドラッグせずにカードをタップした場合
   if (tappedCard) {
     const cardIdx = Number(tappedCard.dataset.index);
     const total = cardElements.length;
@@ -1468,10 +1487,8 @@ function handleStagePointerEnd(e) {
     const tappedRel = Math.round(wrapSlot((cardIdx - 1) + snappedPos, total));
 
     if (tappedRel !== 0) {
-      // 左右にあるカードをタップ → まず中央へ回転させる
       snapToTargetPos(snappedPos - tappedRel);
     } else {
-      // すでに中央にあるカードをタップ → 詳細四角を展開
       const item = modes[currentModeIndex].items[cardIdx];
       if (item) {
         openCardDetail(cardIdx);
@@ -1601,27 +1618,31 @@ function switchModeWithWave(nextModeIndex, direction) {
 }
 
 // 下部当たり判定のタップ・スワイプ検知
-let isZoneDragging = false;
+let zonePointerId = null;
 let zoneStartX = 0;
 let zoneDeltaX = 0;
 
 bottomSwipeZone.addEventListener("pointerdown", (e) => {
+  if (zonePointerId !== null) return;
   if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
-  isZoneDragging = true;
+  zonePointerId = e.pointerId;
   zoneStartX = e.clientX;
   zoneDeltaX = 0;
   bottomSwipeZone.setPointerCapture(e.pointerId);
 });
 
 bottomSwipeZone.addEventListener("pointermove", (e) => {
-  if (!isZoneDragging || isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
+  if (e.pointerId !== zonePointerId) return;
+  if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
   zoneDeltaX = e.clientX - zoneStartX;
 });
 
-bottomSwipeZone.addEventListener("pointerup", (e) => {
-  if (!isZoneDragging) return;
-  isZoneDragging = false;
-  bottomSwipeZone.releasePointerCapture(e.pointerId);
+function handleZonePointerEnd(e) {
+  if (e.pointerId !== zonePointerId) return;
+  zonePointerId = null;
+  if (bottomSwipeZone.hasPointerCapture(e.pointerId)) {
+    bottomSwipeZone.releasePointerCapture(e.pointerId);
+  }
 
   if (Math.abs(zoneDeltaX) < 12) {
     openMenu();
@@ -1633,12 +1654,10 @@ bottomSwipeZone.addEventListener("pointerup", (e) => {
   } else if (zoneDeltaX > 32 && currentModeIndex === 1) {
     switchModeWithWave(0, 1);
   }
-});
+}
 
-bottomSwipeZone.addEventListener("pointercancel", () => {
-  isZoneDragging = false;
-});
-
+bottomSwipeZone.addEventListener("pointerup", handleZonePointerEnd);
+bottomSwipeZone.addEventListener("pointercancel", handleZonePointerEnd);
 dots.forEach((dot) => {
   dot.addEventListener("click", () => {
     if (isMenuOpen || isSendingStep1 || isDetailOpen || isTransitioning) return;
