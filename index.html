@@ -94,6 +94,16 @@
     <!-- 着地後の「！」下スワイプ＆丸タップ当たり判定 -->
     <div id="exclamation-hit-zone" class="exclamation-hit-zone"></div>
 
+    <!-- ステップ2（「i」停止時）の上スワイプ誘導サイン -->
+    <div id="swipe-up-cue" class="swipe-up-cue" aria-hidden="true">
+      <svg class="swipe-up-chevron is-top" width="26" height="14" viewBox="0 0 26 14" fill="none">
+        <path d="M3 11L13 3L23 11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <svg class="swipe-up-chevron is-bottom" width="26" height="14" viewBox="0 0 26 14" fill="none">
+        <path d="M3 11L13 3L23 11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+
     <!-- 仮置き：相手確認ポップアップモーダル -->
     <div id="peer-confirm-modal" class="peer-confirm-modal" aria-hidden="true">
       <div class="peer-confirm-card">
@@ -107,6 +117,7 @@
         </div>
       </div>
     </div>
+    
 
     <!-- 次の場面（送信完了）の仮メッセージ -->
     <div id="send-complete-toast" class="send-complete-toast">送信完了</div>

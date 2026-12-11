@@ -6,8 +6,10 @@ const bottomCircle = document.getElementById("bottom-circle");
 const domeCloseHint = document.getElementById("dome-close-hint");
 const bottomSwipeZone = document.getElementById("bottom-swipe-zone");
 const exclamationHitZone = document.getElementById("exclamation-hit-zone");
+const swipeUpCue = document.getElementById("swipe-up-cue");
 const dots = document.querySelectorAll(".dot");
 const centerTitle = document.getElementById("center-title");
+
 
 // 金庫ダイヤルの「カチッ」音
 let audioCtx = null;
@@ -1906,6 +1908,7 @@ function proceedToNextSendScene() {
   phoneFrame.classList.remove("sending-step1");
   phoneFrame.classList.add("sending-step2");
   exclamationHitZone.classList.remove("active");
+  if (swipeUpCue) swipeUpCue.classList.remove("show");
 
   const mode = modes[currentModeIndex];
   const heroCard = cardElements[activeCenterIndex];
@@ -1940,6 +1943,7 @@ function proceedToNextSendScene() {
         isSendingStep2 = true;
         isTransitioning = false;
         exclamationHitZone.classList.add("active", "is-step2");
+        if (swipeUpCue) swipeUpCue.classList.add("show");
       }
     }
 
@@ -1961,12 +1965,17 @@ exclamationHitZone.addEventListener("pointerdown", (e) => {
 exclamationHitZone.addEventListener("pointermove", (e) => {
   if (!isLaunchingI || !isSendingStep2 || isTransitioning) return;
   launchDeltaY = e.clientY - launchStartY;
+  if (Math.abs(launchDeltaY) > 6 && swipeUpCue) {
+    swipeUpCue.classList.remove("show");
+  }
   const heroCard = cardElements[activeCenterIndex];
 
   if (launchDeltaY < 0) {
+    // 指で上に押し上げた分だけ「i」が追従して持ち上がる
     const upDist = Math.min(260, -launchDeltaY * 0.95);
     renderRotatedIPose(heroCard, 180, upDist, modes[currentModeIndex]);
   } else {
+    // 下に引いた場合は少しだけ抵抗しながら下がる（キャンセル予兆）
     const downDist = -Math.min(36, launchDeltaY * 0.45);
     renderRotatedIPose(heroCard, 180, downDist, modes[currentModeIndex]);
   }
@@ -2006,7 +2015,11 @@ function handleStep2PointerEnd(e) {
     const t = Math.min(1, (now - springStart) / springDur);
     const easeOut = 1 - Math.pow(1 - t, 3);
     renderRotatedIPose(heroCard, 180, startOffset * (1 - easeOut), mode);
-    if (t < 1) requestAnimationFrame(springBackI);
+    if (t < 1) {
+      requestAnimationFrame(springBackI);
+    } else if (swipeUpCue && isSendingStep2) {
+      swipeUpCue.classList.add("show");
+    }
   }
   requestAnimationFrame(springBackI);
 }
@@ -2014,11 +2027,13 @@ function handleStep2PointerEnd(e) {
 exclamationHitZone.addEventListener("pointerup", handleStep2PointerEnd);
 exclamationHitZone.addEventListener("pointercancel", handleStep2PointerEnd);
 
-// 指で上スワイプされた「i」を画面上部へ送り出し、送信完了後に元の画面へ戻す
+// 指で上スワイプされた「i」を画面上部へ送り出し、一拍おいて「送信完了」を表示→消えてからホーム画面へ戻る
 function launchIUpwardAndComplete(startUpY) {
   isTransitioning = true;
   isSendingStep2 = false;
   exclamationHitZone.classList.remove("active", "is-step2");
+  if (swipeUpCue) swipeUpCue.classList.remove("show");
+  phoneFrame.classList.add("is-launching");
   playClickTick(1520);
 
   const heroCard = cardElements[activeCenterIndex];
@@ -2040,33 +2055,56 @@ function launchIUpwardAndComplete(startUpY) {
     if (rawT < 1) {
       requestAnimationFrame(stepLaunch);
     } else {
-      if (sendCompleteToast) {
-        sendCompleteToast.classList.add("show");
-        setTimeout(() => sendCompleteToast.classList.remove("show"), 1300);
-      }
-
+      // 1. 「i」が消えきったあと、一拍（350ms）おいて「送信完了」を表示
       setTimeout(() => {
-        clearPullCircleInlineStyles();
-        bottomCircle.style.opacity = "";
-        bottomCircle.classList.remove("pulling", "is-dot-only");
-        if (heroCard) {
-          heroCard.style.opacity = "";
-          heroCard.style.transformOrigin = "";
+        if (sendCompleteToast) {
+          sendCompleteToast.classList.add("show");
         }
-        resetHeroCardBorder(heroCard);
-        phoneFrame.classList.remove("sending-step2");
-        bottomSwipeZone.classList.remove("hidden");
 
-        activeCenterIndex = -1;
-        pullProgress = 0;
-        liftOffsetY = 0;
-        currentExcLiftY = TARGET_LANDED_LIFT_Y;
+        // 2. 1150ms 表示したあと、「送信完了」をフェードアウトさせる
+        setTimeout(() => {
+          if (sendCompleteToast) {
+            sendCompleteToast.classList.remove("show");
+          }
 
-        cardElements.forEach((card, i) => {
-          renderSingleCard(card, i, total, currentPos, 1, mode);
-        });
-        isTransitioning = false;
-      }, 320);
+          // 3. 「送信完了」が完全に消えきったあと（360ms後）にホーム画面へ戻る
+          setTimeout(() => {
+            clearPullCircleInlineStyles();
+            bottomCircle.style.opacity = "";
+            bottomCircle.classList.remove("pulling", "is-dot-only");
+            if (heroCard) {
+              heroCard.style.opacity = "";
+              heroCard.style.transformOrigin = "";
+            }
+            resetHeroCardBorder(heroCard);
+            phoneFrame.classList.remove("sending-step2", "is-launching");
+            bottomSwipeZone.classList.remove("hidden");
+
+            activeCenterIndex = -1;
+            pullProgress = 0;
+            liftOffsetY = 0;
+            currentExcLiftY = TARGET_LANDED_LIFT_Y;
+
+            // カードを下からふわっと展開してホーム画面へ復帰
+            const returnDur = 340;
+            const returnStart = performance.now();
+            function stepReturnHome(rNow) {
+              const rt = Math.min(1, (rNow - returnStart) / returnDur);
+              const rEase = 1 - Math.pow(1 - rt, 3);
+              cardElements.forEach((card, i) => {
+                renderSingleCard(card, i, total, currentPos, rEase, mode);
+              });
+              if (rt < 1) {
+                requestAnimationFrame(stepReturnHome);
+              } else {
+                renderAllCards(1);
+                isTransitioning = false;
+              }
+            }
+            requestAnimationFrame(stepReturnHome);
+          }, 360);
+        }, 1150);
+      }, 350);
     }
   }
 
@@ -2078,6 +2116,7 @@ function cancelFromSendingStep2() {
   isTransitioning = true;
   isSendingStep2 = false;
   exclamationHitZone.classList.remove("active", "is-step2");
+  if (swipeUpCue) swipeUpCue.classList.remove("show");
   phoneFrame.classList.remove("sending-step2");
   bottomSwipeZone.classList.remove("hidden");
   playClickTick(920);
