@@ -121,10 +121,45 @@
     <!-- 次の場面（送信完了）の仮メッセージ -->
     <div id="send-complete-toast" class="send-complete-toast">送信完了</div>
 
-    <!-- 受信待機用：上から降ってくる枠線だけの空の「！」 -->
+    <!-- 受信待機用：下の枠線「〇」 -->
     <div id="receive-empty-exclamation" class="receive-empty-exclamation" aria-hidden="true">
       <div class="receive-exc-bar"></div>
       <div class="receive-exc-dot"></div>
+    </div>
+
+    <!-- 受信ピース：上から降ってきて着地する一色の「！」 -->
+    <div id="receive-colored-exclamation" class="receive-colored-exclamation" aria-hidden="true">
+      <div class="receive-colored-bar"></div>
+      <div class="receive-colored-dot"></div>
+    </div>
+
+    <!-- 着地後に「！」から色が抜けて空間を一色で埋める液体レイヤー（白上塗りなし・マスクくり抜き式） -->
+    <div id="receive-drain-stage" class="receive-drain-stage" aria-hidden="true">
+      <svg id="receive-drain-svg" viewBox="0 0 390 844">
+        <defs>
+          <!-- 波打ちながら下から上昇する空間液体（ただし「！」の形の中は最初からくり抜いて白く保つ） -->
+          <mask id="drainOuterLiquidMask">
+            <path id="drain-outer-wave-path" d="M 0 900 L 390 900 L 390 900 L 0 900 Z" fill="#ffffff" />
+            <!-- 液体に浸かった「！」は最初から黒でくり抜く＝液体が満ちた瞬間から綺麗な白抜きになる -->
+            <rect id="drain-mask-bar-hole" x="171" y="532" width="48" height="196" rx="3" fill="#000000" />
+            <circle id="drain-mask-dot-hole" cx="195" cy="775" r="24.5" fill="#000000" />
+          </mask>
+
+          <!-- 「！」の中で、まだ色が抜けきっていない下半分だけを残すクリップ -->
+          <clipPath id="drainRemainingExcClip">
+            <path id="drain-remaining-exc-path" d="M 0 520 L 390 520 L 390 900 L 0 900 Z" />
+          </clipPath>
+        </defs>
+
+        <!-- 1. 「！」の中で、まだ色が抜けずに残っている部分（抜けた上半分は透明なので線が一切残らない） -->
+        <g clip-path="url(#drainRemainingExcClip)">
+          <rect id="drain-colored-bar-base" x="171" y="532" width="48" height="196" rx="3" fill="#1d9bf0" />
+          <circle id="drain-colored-dot-base" cx="195" cy="775" r="24.5" fill="#1d9bf0" />
+        </g>
+
+        <!-- 2. 空間を下から波打ちながら埋めていく一色の液体（「！」の形はマスクで完全にくり抜き） -->
+        <rect id="drain-liquid-rect" x="0" y="0" width="390" height="844" fill="#1d9bf0" mask="url(#drainOuterLiquidMask)" />
+      </svg>
     </div>
   </div>
 

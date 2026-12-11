@@ -2452,14 +2452,257 @@ function returnFromEmptySpaceToHome() {
 }
 
 // ==========================================
-// 受信待機（空の「！」）：丸タップ → 相手確認ポップアップ（「はい」押下後はそのまま待機）
+// 汎用演出：一色の「！」が降ってきて着地 → 「！」の上から色が抜けて空間を一色で満たす
 // ==========================================
 let isReceiveConnecting = false;
+let isIncomingDropping = false;
 let receiveConnectTimer = null;
 
 const receiveEmptyExcEl = document.getElementById("receive-empty-exclamation");
 const receiveExcDotEl = receiveEmptyExcEl ? receiveEmptyExcEl.querySelector(".receive-exc-dot") : null;
+const receiveColoredExcEl = document.getElementById("receive-colored-exclamation");
+const receiveDrainStage = document.getElementById("receive-drain-stage");
+const receiveDrainSvg = document.getElementById("receive-drain-svg");
+const drainLiquidRect = document.getElementById("drain-liquid-rect");
+const drainOuterWavePath = document.getElementById("drain-outer-wave-path");
+const drainInnerExcPath = document.getElementById("drain-inner-exc-path");
 
+// SVGのviewBoxとマスク座標をphoneFrameの実寸に1:1で同期させる
+function syncDrainSvgToColoredExclamation(color = "#1d9bf0") {
+  if (!receiveColoredExcEl || !receiveDrainSvg) {
+    return { w: 390, h: 844, topY: 532, bottomY: 800 };
+  }
+  const frameRect = phoneFrame.getBoundingClientRect();
+  const fw = Math.round(frameRect.width);
+  const fh = Math.round(frameRect.height);
+
+  receiveDrainSvg.setAttribute("viewBox", `0 0 ${fw} ${fh}`);
+  if (drainLiquidRect) {
+    drainLiquidRect.setAttribute("width", String(fw));
+    drainLiquidRect.setAttribute("height", String(fh));
+    drainLiquidRect.setAttribute("fill", color);
+  }
+
+  const barEl = receiveColoredExcEl.querySelector(".receive-colored-bar");
+  const dotEl = receiveColoredExcEl.querySelector(".receive-colored-dot");
+  if (!barEl || !dotEl) {
+    return { w: fw, h: fh, topY: 532, bottomY: 800 };
+  }
+
+  const barRect = barEl.getBoundingClientRect();
+  const dotRect = dotEl.getBoundingClientRect();
+
+  const bx = barRect.left - frameRect.left;
+  const by = barRect.top - frameRect.top;
+  const bw = barRect.width;
+  const bh = barRect.height;
+
+  const dcx = dotRect.left - frameRect.left + dotRect.width / 2;
+  const dcy = dotRect.top - frameRect.top + dotRect.height / 2;
+  const dr = dotRect.width / 2;
+
+  ["drain-colored-bar-base", "drain-mask-bar-hole"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.setAttribute("x", bx.toFixed(1));
+      el.setAttribute("y", by.toFixed(1));
+      el.setAttribute("width", bw.toFixed(1));
+      el.setAttribute("height", bh.toFixed(1));
+      if (id === "drain-colored-bar-base") el.setAttribute("fill", color);
+    }
+  });
+
+  ["drain-colored-dot-base", "drain-mask-dot-hole"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.setAttribute("cx", dcx.toFixed(1));
+      el.setAttribute("cy", dcy.toFixed(1));
+      el.setAttribute("r", dr.toFixed(1));
+      if (id === "drain-colored-dot-base") el.setAttribute("fill", color);
+    }
+  });
+
+  return { w: fw, h: fh, topY: by, bottomY: dcy + dr };
+}
+
+/**
+ * 着地した「！」の上から色が抜けて透明になり、抜けた液体が下から波打ちながら空間を満たす演出
+ */
+function playExclamationDrainIntoSpace(color = "#1d9bf0", onComplete = null) {
+  const remainingExcPath = document.getElementById("drain-remaining-exc-path");
+  if (!receiveDrainStage || !drainOuterWavePath || !remainingExcPath) return;
+  isTransitioning = true;
+
+  const m = syncDrainSvgToColoredExclamation(color);
+  receiveDrainStage.classList.add("active");
+
+  if (receiveColoredExcEl) {
+    receiveColoredExcEl.style.opacity = "0";
+  }
+
+  const bottomLimit = m.h + 40;
+  drainOuterWavePath.setAttribute("d", `M 0 ${bottomLimit} L ${m.w} ${bottomLimit} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`);
+  remainingExcPath.setAttribute("d", `M 0 ${(m.topY - 10).toFixed(1)} L ${m.w} ${(m.topY - 10).toFixed(1)} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`);
+
+  const dur = 3400;
+  const startTime = performance.now();
+
+  function stepDrain(now) {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const ease = rawT < 0.5
+      ? 2 * rawT * rawT
+      : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+
+    // 1. 「！」の中で「まだ色が残っている下半分」の範囲（上から下へ水位が下がっていく）
+    // 外側の波よりも常に先行して抜けるようにし、下の丸だけが先に欠ける不自然さを防ぐ
+    const drainProgress = Math.min(1, ease * 1.45);
+    const drainY = m.topY + (m.bottomY + 15 - m.topY) * drainProgress;
+    const innerAmp = 4.5 * Math.sin(drainProgress * Math.PI);
+    const innerWobble = Math.sin(rawT * 6.5) * innerAmp;
+    const midX = m.w / 2;
+    const remD = `M 0 ${(drainY + innerWobble).toFixed(1)} Q ${midX.toFixed(1)} ${(drainY - innerWobble).toFixed(1)}, ${m.w} ${(drainY + innerWobble).toFixed(1)} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`;
+    remainingExcPath.setAttribute("d", remD);
+
+    // 2. 抜けた液体が画面の底から大きく波打ちながら上昇して空間を埋める（↑）
+    const outerY = (m.h + 25) - (m.h + 75) * ease;
+    const waveEnv = Math.sin(rawT * Math.PI);
+    const amp = 48 * waveEnv;
+    const phase = rawT * 4.6;
+
+    const y0 = outerY + Math.sin(phase) * amp;
+    const y1 = outerY + Math.sin(phase + 1.85) * amp * 1.18;
+    const y2 = outerY + Math.sin(phase + 3.65) * amp * 1.18;
+    const y3 = outerY + Math.sin(phase + 5.4) * amp;
+
+    const x1 = m.w * 0.33;
+    const x2 = m.w * 0.66;
+    const outerD = `M 0 ${y0.toFixed(1)} C ${x1.toFixed(1)} ${y1.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}, ${m.w} ${y3.toFixed(1)} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`;
+    drainOuterWavePath.setAttribute("d", outerD);
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepDrain);
+    } else {
+      drainOuterWavePath.setAttribute("d", `M 0 -50 L ${m.w} -50 L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`);
+      playClickTick(1580);
+      isTransitioning = false;
+      if (typeof onComplete === "function") onComplete();
+    }
+  }
+
+  requestAnimationFrame(stepDrain);
+}
+
+/**
+ * どこからでも呼び出せる共通「！」落下＆空間充満演出
+ */
+function playIncomingExclamationDrop(options = {}) {
+  if (isIncomingDropping || !receiveColoredExcEl) return;
+  isIncomingDropping = true;
+  isTransitioning = true;
+
+  const {
+    color = "#1d9bf0",
+    delay = 1050,
+    duration = 720,
+    caption = "",
+    onLanded = null
+  } = options;
+
+  receiveColoredExcEl.style.transition = "";
+  receiveColoredExcEl.style.bottom = "42px";
+  receiveColoredExcEl.style.height = "270px";
+  receiveColoredExcEl.style.width = "68px";
+  receiveColoredExcEl.style.gap = "22.5px";
+  receiveColoredExcEl.style.setProperty("--rec-piece-color", color);
+  receiveColoredExcEl.style.transform = "translate(-50%, -620px)";
+  receiveColoredExcEl.style.opacity = "0";
+
+  if (caption && sendCompleteToast) {
+    sendCompleteToast.textContent = caption;
+    sendCompleteToast.classList.add("show");
+  }
+
+  setTimeout(() => {
+    if (caption && sendCompleteToast) {
+      sendCompleteToast.classList.remove("show");
+      setTimeout(() => {
+        sendCompleteToast.textContent = "送信完了";
+      }, 300);
+    }
+
+    const startTime = performance.now();
+    let playedLandTick = false;
+
+    function easeLand(t) {
+      const c1 = 0.85;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function animateDrop(now) {
+      const rawT = Math.min(1, (now - startTime) / duration);
+      const eased = easeLand(rawT);
+      const currentY = -620 * (1 - eased);
+      const currentOpacity = Math.min(1, rawT * 2.6);
+
+      receiveColoredExcEl.style.transform = `translate(-50%, ${currentY.toFixed(1)}px)`;
+      receiveColoredExcEl.style.opacity = currentOpacity.toFixed(2);
+
+      if (!playedLandTick && rawT >= 0.78) {
+        playedLandTick = true;
+        playClickTick(1380);
+      }
+
+      if (rawT < 1) {
+        requestAnimationFrame(animateDrop);
+      } else {
+        receiveColoredExcEl.style.transform = "translate(-50%, 0px)";
+        receiveColoredExcEl.style.opacity = "1";
+        isIncomingDropping = false;
+        isTransitioning = false;
+
+        // 着地して一拍（320ms）おいたら、「！」から色が抜けて空間を一色で埋める
+        setTimeout(() => {
+          playExclamationDrainIntoSpace(color, onLanded);
+        }, 320);
+      }
+    }
+
+    requestAnimationFrame(animateDrop);
+  }, delay);
+}
+
+// 着地・充満した演出を綺麗に消して初期位置へ戻す共通リセット関数
+function resetIncomingExclamation(animate = true) {
+  isIncomingDropping = false;
+  if (receiveDrainStage) {
+    receiveDrainStage.style.transition = animate ? "opacity 0.28s ease" : "";
+    receiveDrainStage.style.opacity = "0";
+    setTimeout(() => {
+      receiveDrainStage.classList.remove("active");
+      receiveDrainStage.style.transition = "";
+      receiveDrainStage.style.opacity = "";
+    }, animate ? 300 : 0);
+  }
+  if (!receiveColoredExcEl) return;
+  if (animate) {
+    receiveColoredExcEl.style.transition = "opacity 0.22s ease, transform 0.32s ease";
+    receiveColoredExcEl.style.opacity = "0";
+    receiveColoredExcEl.style.transform = "translate(-50%, 60px)";
+    setTimeout(() => {
+      receiveColoredExcEl.style.transition = "";
+      receiveColoredExcEl.style.transform = "translate(-50%, -620px)";
+    }, 340);
+  } else {
+    receiveColoredExcEl.style.transition = "";
+    receiveColoredExcEl.style.opacity = "0";
+    receiveColoredExcEl.style.transform = "translate(-50%, -620px)";
+  }
+}
+
+// ==========================================
+// 受信待機画面での呼び出し
+// ==========================================
 if (receiveExcDotEl) {
   receiveExcDotEl.addEventListener("pointerdown", (e) => {
     e.stopPropagation();
@@ -2467,13 +2710,12 @@ if (receiveExcDotEl) {
 
   receiveExcDotEl.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (!isEmptySpaceMode || isTransitioning || isReceiveConnecting || isPeerConfirmOpen) return;
+    if (!isEmptySpaceMode || isTransitioning || isReceiveConnecting || isPeerConfirmOpen || isIncomingDropping) return;
 
     isReceiveConnecting = true;
     phoneFrame.classList.add("is-connecting");
     playClickTick(1260);
 
-    // 0.55秒後に「通信成立（仮）」として相手確認ポップアップを表示
     receiveConnectTimer = setTimeout(() => {
       isReceiveConnecting = false;
       phoneFrame.classList.remove("is-connecting");
@@ -2496,7 +2738,6 @@ if (receiveExcDotEl) {
   });
 }
 
-// 確認モーダルで「はい」が押されたとき：受信モード中ならモーダルを閉じてそのまま置いておく
 if (peerConfirmYesBtn) {
   peerConfirmYesBtn.addEventListener(
     "click",
@@ -2505,7 +2746,33 @@ if (peerConfirmYesBtn) {
       e.stopImmediatePropagation();
       playClickTick(1420);
       closePeerConfirmModal();
+
+      phoneFrame.classList.remove("receiving-ready");
+      if (receiveEmptyExcEl) {
+        receiveEmptyExcEl.style.transition = "opacity 0.62s ease-out";
+        receiveEmptyExcEl.style.opacity = "0";
+        setTimeout(() => {
+          receiveEmptyExcEl.style.transition = "";
+        }, 650);
+      }
+
+      playIncomingExclamationDrop({
+        color: "#1d9bf0",
+        delay: 1050,
+        duration: 720
+      });
     },
     true
   );
+}
+
+if (typeof returnFromEmptySpaceToHome === "function") {
+  const _origReturnFromEmptySpaceToHome = returnFromEmptySpaceToHome;
+  returnFromEmptySpaceToHome = function () {
+    resetIncomingExclamation(true);
+    if (receiveEmptyExcEl) {
+      receiveEmptyExcEl.style.opacity = "0";
+    }
+    _origReturnFromEmptySpaceToHome();
+  };
 }
