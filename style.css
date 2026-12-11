@@ -146,6 +146,7 @@ body {
   margin-left: -34px;
   background: #ffffff;
   border: 2px solid #000000;
+  border-radius: 3px;
   transform-origin: 50% 100%;
   display: flex;
   justify-content: center;
