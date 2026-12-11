@@ -1594,3 +1594,255 @@ body {
   opacity: 0 !important;
   transition: opacity 0.25s ease-out !important;
 }
+
+/* ==========================================
+   画面上部スライド対応 ＆ 何もない空間への収納状態
+   ========================================== */
+.dial-stage {
+  position: relative;
+  top: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  touch-action: none !important;
+  -webkit-user-drag: none;
+  z-index: 5;
+}
+
+.center-title {
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+.phone-frame.is-empty-space .center-title {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.25s ease !important;
+}
+
+.phone-frame.is-empty-space #bottom-circle {
+  bottom: -360px !important;
+  transform: translateX(-50%) scale(0.94, 0.78) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition:
+    bottom 0.42s cubic-bezier(0.34, -0.38, 0.68, 0.05),
+    transform 0.42s cubic-bezier(0.34, -0.38, 0.68, 0.05),
+    opacity 0.3s ease 0.06s !important;
+}
+
+/* 一番上に一時配置して確認 */
+.phone-frame.is-empty-space .center-title {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.phone-frame.is-empty-space #bottom-circle {
+  bottom: -360px !important;
+  transform: translateX(-50%) scale(0.94, 0.78) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: bottom 0.42s cubic-bezier(0.34, -0.38, 0.68, 0.05), transform 0.42s cubic-bezier(0.34, -0.38, 0.68, 0.05), opacity 0.3s ease 0.06s !important;
+}
+
+/* ==========================================
+   【根本解決】閉じたドームメニューの透明当たり判定を無効化 ＆ 下部ドーム収納
+   ========================================== */
+
+/* 1. ドームが閉じている間は、中の .dome-menu-view.active が透明のまま画面上部を覆うのを完全に防ぐ */
+.bottom-circle:not(.open) .dome-menu-container,
+.bottom-circle:not(.open) .dome-menu-view,
+.bottom-circle:not(.open) .dome-menu-view.active,
+.bottom-circle:not(.open) .dome-nav-list {
+  pointer-events: none !important;
+}
+
+/* 2. 何もない空間へ遷移したとき：タイトルも下部ドーム（青い半円）も完全に画面外へ収納 */
+.phone-frame.is-empty-space .center-title {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.25s ease !important;
+}
+
+.phone-frame.is-empty-space #bottom-circle {
+  bottom: -360px !important;
+  transform: translateX(-50%) scale(0.94, 0.78) !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition:
+    bottom 0.42s cubic-bezier(0.34, -0.38, 0.68, 0.05),
+    transform 0.42s cubic-bezier(0.34, -0.38, 0.68, 0.05),
+    opacity 0.3s ease 0.06s !important;
+}
+
+/* ==========================================
+   受信待機：上から降ってくる枠線だけの空の「！」＋ 内向きレーダー ＋ 丸のほわほわ
+   ========================================== */
+.receive-empty-exclamation {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  width: 68px;
+  height: 270px;
+  transform: translate(-50%, -620px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 24;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 20px;
+  will-change: transform, opacity;
+}
+
+.receive-exc-bar {
+  width: 48px;
+  height: 196px;
+  border-radius: 3px;
+  border: 2px solid var(--fg-color);
+  background: transparent;
+  box-sizing: border-box;
+}
+
+.receive-exc-dot {
+  position: relative;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 2.4px solid var(--fg-color);
+  background: transparent;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+/* 1. 着地完了（.receiving-ready）後：丸の周囲が目立ってほわほわ発光するハロー */
+.phone-frame.receiving-ready .receive-exc-dot {
+  --rec-halo-color: rgba(0, 0, 0, 0.24);
+  --rec-inner-glow: rgba(0, 0, 0, 0.08);
+  animation: receiveDotSoftHalo 2.1s ease-in-out infinite;
+}
+
+.phone-frame.theme-black.receiving-ready .receive-exc-dot {
+  --rec-halo-color: rgba(255, 255, 255, 0.36);
+  --rec-inner-glow: rgba(255, 255, 255, 0.14);
+}
+
+@keyframes receiveDotSoftHalo {
+  0%, 100% {
+    box-shadow:
+      0 0 0 2px var(--rec-halo-color),
+      inset 0 0 8px var(--rec-inner-glow);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow:
+      0 0 0 18px var(--rec-halo-color),
+      inset 0 0 16px var(--rec-inner-glow);
+    transform: scale(1.04);
+  }
+}
+
+/* 2. 着地完了後：画面の外側からフレームインして丸へ集まる内向きレーダー */
+.phone-frame.receiving-ready .receive-exc-dot::before,
+.phone-frame.receiving-ready .receive-exc-dot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1750px;
+  height: 1750px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 1.3px solid var(--fg-color);
+  pointer-events: none;
+  opacity: 0;
+  will-change: width, height, opacity;
+}
+
+.phone-frame.receiving-ready .receive-exc-dot::before {
+  animation: receiveInwardRadarRing 3.8s cubic-bezier(0.35, 0.45, 0.55, 0.95) infinite;
+}
+
+.phone-frame.receiving-ready .receive-exc-dot::after {
+  animation: receiveInwardRadarRing 3.8s cubic-bezier(0.35, 0.45, 0.55, 0.95) 1.9s infinite;
+}
+
+@keyframes receiveInwardRadarRing {
+  0% {
+    width: 1750px;
+    height: 1750px;
+    opacity: 0.25;
+  }
+  85% {
+    opacity: 0.48;
+  }
+  100% {
+    width: 46px;
+    height: 46px;
+    opacity: 0;
+  }
+}
+
+/* 3. 空の「！」着地後の上部テキスト（「受信」＋説明文） */
+.phone-frame.receiving-ready::before {
+  content: "受信";
+  position: absolute;
+  top: 21%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: "Noto Sans JP", sans-serif;
+  font-size: 38px;
+  font-weight: 100;
+  letter-spacing: 0.12em;
+  color: var(--fg-color);
+  pointer-events: none;
+  z-index: 15;
+  animation: sendMinimalFade 0.4s ease forwards;
+}
+
+.phone-frame.receiving-ready::after {
+  content: "相手と同時に下の丸を押してください";
+  position: absolute;
+  top: calc(21% + 38px);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: "Noto Sans JP", sans-serif;
+  font-size: 12.5px;
+  font-weight: 200;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: var(--fg-color);
+  opacity: 0.6;
+  pointer-events: none;
+  z-index: 15;
+  animation: sendMinimalFadeSub 0.5s ease forwards;
+}
+
+/* ==========================================
+   受信フロー：丸のタップ判定 ＆ 回転・色染まり・受信完了演出
+   ========================================== */
+.phone-frame.receiving-ready .receive-exc-dot {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.phone-frame.is-empty-space .peer-confirm-kicker {
+  font-size: 0;
+}
+
+.phone-frame.is-empty-space .peer-confirm-kicker::after {
+  content: "送信元の確認（仮置き）";
+  font-size: 11px;
+}
+
+.receive-exc-bar,
+.receive-exc-dot {
+  transition: background-color 0.45s ease, border-color 0.45s ease;
+}
+
+.receive-empty-exclamation.is-filled .receive-exc-bar,
+.receive-empty-exclamation.is-filled .receive-exc-dot {
+  background-color: var(--received-accent, #1d9bf0);
+  border-color: var(--received-accent, #1d9bf0);
+}

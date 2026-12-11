@@ -1342,15 +1342,43 @@ bottomCircle.addEventListener("pointerup", (e) => {
 });
 
 // ==========================================
-// ダイヤルの回転操作 & 中央カードの上引っ張り & タップ展開操作
+// ダイヤルの回転操作 & 中央カードの上引っ張り & 下スワイプ収納 & タップ展開操作
 // ==========================================
 let pointerDownTargetCard = null;
 let dialPointerId = null;
+let isEmptySpaceMode = false;
+let emptyPullProgress = 0;
+
+// 下スワイプ中の「もちっとしたウェーブ収納」描画（タイトルはその場でフェードアウト）
+function renderHomeMochiRetract(progress) {
+  const p = Math.max(0, Math.min(1, progress));
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+
+  cardElements.forEach((card, i) => {
+    const rel = wrapSlot((i - 1) + currentPos, total);
+    const delayNorm = Math.min(0.24, Math.abs(rel) * 0.075);
+    const localP = Math.max(0, Math.min(1, (p - delayNorm) / (1 - delayNorm)));
+
+    const c1 = 0.85;
+    const c3 = c1 + 1;
+    const easeInBack = c3 * localP * localP * localP - c1 * localP * localP;
+    const deploy = 1 - easeInBack;
+
+    renderSingleCard(card, i, total, currentPos, deploy, mode);
+  });
+
+  if (centerTitle) {
+    centerTitle.style.opacity = String(Math.max(0, 1 - p * 1.4));
+  }
+}
+
+dialStage.addEventListener("dragstart", (e) => e.preventDefault());
 
 dialStage.addEventListener("pointerdown", (e) => {
   // すでに1本目の指で操作中なら、2本目以降の指は無視する
   if (dialPointerId !== null) return;
-  if (isTransitioning || isSendingStep1 || isDetailOpen) return;
+  if (isTransitioning || isSendingStep1 || isSendingStep2 || isDetailOpen) return;
   if (isMenuOpen) {
     closeMenu();
     return;
@@ -1367,6 +1395,7 @@ dialStage.addEventListener("pointerdown", (e) => {
   startY = e.clientY;
   startPos = currentPos;
   pullProgress = 0;
+  emptyPullProgress = 0;
   liftOffsetY = 0;
   lastMoveX = e.clientX;
   lastMoveTime = performance.now();
@@ -1376,10 +1405,21 @@ dialStage.addEventListener("pointerdown", (e) => {
 
 dialStage.addEventListener("pointermove", (e) => {
   if (e.pointerId !== dialPointerId) return;
-  if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
+  if (isTransitioning || isMenuOpen || isSendingStep1 || isSendingStep2 || isDetailOpen) return;
 
   const deltaX = e.clientX - startX;
   const deltaY = e.clientY - startY;
+
+  // 何もない空間にいるときは「上スワイプでホームへ戻る」のみ検知
+  if (isEmptySpaceMode) {
+    if (!dragAxis) {
+      if (Math.hypot(deltaX, deltaY) < 8) return;
+      if (deltaY < -Math.abs(deltaX) * 1.15) {
+        dragAxis = "empty-return-up";
+      }
+    }
+    return;
+  }
 
   if (!dragAxis) {
     if (Math.hypot(deltaX, deltaY) < 8) return;
@@ -1389,10 +1429,19 @@ dialStage.addEventListener("pointermove", (e) => {
     const isStoppedAtCenter = Math.abs(currentPos - Math.round(currentPos)) < 0.15;
 
     if (deltaY < -Math.abs(deltaX) * 1.15 && isStoppedAtCenter && centerItem.label !== "+") {
+      // 上スワイプ → 送信（「！」引き上げ）
       dragAxis = "vertical";
       activeCenterIndex = centerIdx;
       currentPos = Math.round(currentPos);
       bottomCircle.classList.add("pulling");
+    } else if (deltaY > Math.abs(deltaX) * 1.15) {
+      // 下スワイプ → カード群とメニューを餅っと引っ込めて上の空間へ
+      dragAxis = "vertical-down";
+      const snapped = Math.round(currentPos);
+      currentPos = snapped;
+      modes[currentModeIndex].savedPos = snapped;
+      lastDetent = snapped;
+      bottomSwipeZone.classList.add("hidden");
     } else {
       dragAxis = "horizontal";
     }
@@ -1413,6 +1462,13 @@ dialStage.addEventListener("pointermove", (e) => {
 
     const othersDeploy = Math.max(0, 1 - pullProgress * 0.85);
     renderAllCards(1, othersDeploy);
+    return;
+  }
+
+  if (dragAxis === "vertical-down") {
+    const rawDown = Math.max(0, deltaY);
+    emptyPullProgress = Math.min(1, rawDown / (PULL_THRESHOLD * 1.1));
+    renderHomeMochiRetract(emptyPullProgress);
     return;
   }
 
@@ -1465,8 +1521,18 @@ function handleStagePointerEnd(e) {
   }
   const tappedCard = pointerDownTargetCard;
   pointerDownTargetCard = null;
+  const deltaY = e.clientY - startY;
   startX = 0;
   startY = 0;
+
+  if (isEmptySpaceMode) {
+    const finishedEmptyAxis = dragAxis;
+    dragAxis = null;
+    if (finishedEmptyAxis === "empty-return-up" && deltaY <= -45) {
+      returnFromEmptySpaceToHome();
+    }
+    return;
+  }
 
   if (dragAxis === "vertical") {
     dragAxis = null;
@@ -1474,6 +1540,16 @@ function handleStagePointerEnd(e) {
       dropAndLandAtBottom(activeCenterIndex);
     } else {
       springBackPulledCard();
+    }
+    return;
+  }
+
+  if (dragAxis === "vertical-down") {
+    dragAxis = null;
+    if (emptyPullProgress >= 0.72) {
+      completePullDownToEmptySpace();
+    } else {
+      cancelPullDownToHome();
     }
     return;
   }
@@ -2161,4 +2237,275 @@ function cancelFromSendingStep2() {
   }
 
   requestAnimationFrame(stepCancel);
+}
+
+// ==========================================
+// 下スワイプ遷移：何もない空間への収納・キャンセル・復帰
+// ==========================================
+function completePullDownToEmptySpace() {
+  isTransitioning = true;
+  const startP = emptyPullProgress;
+  const dur = 340;
+  const startTime = performance.now();
+
+  const receiveEmptyExc = document.getElementById("receive-empty-exclamation");
+  if (receiveEmptyExc) {
+    receiveEmptyExc.style.opacity = "0";
+    receiveEmptyExc.style.transform = "translate(-50%, -620px)";
+  }
+
+  playClickTick(960);
+  phoneFrame.classList.add("is-empty-space");
+
+  // フェーズ1：下のカード群・タイトル・ドームがもちっと引っ込み、何もない空間になる
+  function stepRetract(now) {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 2.2);
+    const curP = startP + (1 - startP) * easeOut;
+
+    renderHomeMochiRetract(curP);
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepRetract);
+    } else {
+      renderHomeMochiRetract(1);
+      emptyPullProgress = 1;
+
+      // フェーズ2：何もない空間になって一拍（360ms）おいてから、上から空の「！」が降ってくる
+      setTimeout(() => {
+        const dropDur = 480;
+        const dropStart = performance.now();
+
+        function stepDropExclamation(dNow) {
+          const dt = Math.min(1, (dNow - dropStart) / dropDur);
+          // 降りてきて最後にわずかに弾んで着地する easeOutBack
+          const c1 = 1.15;
+          const c3 = c1 + 1;
+          const easeDrop = 1 + c3 * Math.pow(dt - 1, 3) + c1 * Math.pow(dt - 1, 2);
+
+          const currentY = -620 * (1 - easeDrop);
+          const opacity = Math.min(1, dt * 2.2);
+
+          if (receiveEmptyExc) {
+            receiveEmptyExc.style.opacity = String(opacity);
+            receiveEmptyExc.style.transform = `translate(-50%, ${currentY.toFixed(1)}px)`;
+          }
+
+          if (dt < 1) {
+            requestAnimationFrame(stepDropExclamation);
+          } else {
+            if (receiveEmptyExc) {
+              receiveEmptyExc.style.opacity = "1";
+              receiveEmptyExc.style.transform = "translate(-50%, 0px)";
+            }
+            playClickTick(1360);
+            phoneFrame.classList.add("receiving-ready");
+            isEmptySpaceMode = true;
+            isTransitioning = false;
+          }
+        }
+
+        requestAnimationFrame(stepDropExclamation);
+      }, 360);
+    }
+  }
+
+  requestAnimationFrame(stepRetract);
+}
+
+function cancelPullDownToHome() {
+  isTransitioning = true;
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const dur = 320;
+  const startTime = performance.now();
+
+  const delays = cardElements.map((_, i) => {
+    const rel = wrapSlot((i - 1) + currentPos, total);
+    return Math.max(0, rel + 2) * 45;
+  });
+  const totalDur = Math.max(...delays) + dur;
+
+  function stepBack(now) {
+    const elapsed = now - startTime;
+    const globalT = Math.min(1, elapsed / totalDur);
+    const easeOut = 1 - Math.pow(1 - globalT, 3);
+
+    cardElements.forEach((card, i) => {
+      const localT = (elapsed - delays[i]) / dur;
+      if (localT <= 0) {
+        renderSingleCard(card, i, total, currentPos, 0, mode);
+      } else if (localT >= 1) {
+        renderSingleCard(card, i, total, currentPos, 1, mode);
+      } else {
+        const c1 = 1.25;
+        const c3 = c1 + 1;
+        const easeOutBack = 1 + c3 * Math.pow(localT - 1, 3) + c1 * Math.pow(localT - 1, 2);
+        renderSingleCard(card, i, total, currentPos, easeOutBack, mode);
+      }
+    });
+
+    if (centerTitle) {
+      centerTitle.style.opacity = String(easeOut);
+    }
+
+    if (elapsed < totalDur) {
+      requestAnimationFrame(stepBack);
+    } else {
+      emptyPullProgress = 0;
+      if (centerTitle) {
+        centerTitle.style.opacity = "";
+      }
+      bottomSwipeZone.classList.remove("hidden");
+      renderAllCards(1);
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(stepBack);
+}
+
+function returnFromEmptySpaceToHome() {
+  isTransitioning = true;
+  isEmptySpaceMode = false;
+  phoneFrame.classList.remove("receiving-ready");
+  playClickTick(1080);
+
+  const receiveEmptyExc = document.getElementById("receive-empty-exclamation");
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+
+  // 1. まず空の「！」が上空へスッと帰る
+  const flyUpDur = 240;
+  const flyStart = performance.now();
+
+  function stepFlyUp(now) {
+    const rawT = Math.min(1, (now - flyStart) / flyUpDur);
+    const easeIn = rawT * rawT;
+    const currentY = -620 * easeIn;
+
+    if (receiveEmptyExc) {
+      receiveEmptyExc.style.opacity = String(Math.max(0, 1 - rawT * 1.4));
+      receiveEmptyExc.style.transform = `translate(-50%, ${currentY.toFixed(1)}px)`;
+    }
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepFlyUp);
+    } else {
+      if (receiveEmptyExc) {
+        receiveEmptyExc.style.opacity = "0";
+        receiveEmptyExc.style.transform = "translate(-50%, -620px)";
+      }
+
+      // 2. その後、下部ドームとカード群がもちっとホームへ戻る
+      phoneFrame.classList.remove("is-empty-space");
+
+      const expandDur = 340;
+      const delays = cardElements.map((_, i) => {
+        const rel = wrapSlot((i - 1) + currentPos, total);
+        return Math.max(0, rel + 2) * 55;
+      });
+      const totalDur = Math.max(...delays) + expandDur;
+      const startTime = performance.now();
+
+      function stepMochiReturn(eNow) {
+        const elapsed = eNow - startTime;
+        const globalT = Math.min(1, elapsed / totalDur);
+        const easeOut = 1 - Math.pow(1 - globalT, 3);
+
+        cardElements.forEach((card, i) => {
+          const localT = (elapsed - delays[i]) / expandDur;
+          if (localT <= 0) {
+            renderSingleCard(card, i, total, currentPos, 0, mode);
+          } else if (localT >= 1) {
+            renderSingleCard(card, i, total, currentPos, 1, mode);
+          } else {
+            const c1 = 1.25;
+            const c3 = c1 + 1;
+            const easeOutBack = 1 + c3 * Math.pow(localT - 1, 3) + c1 * Math.pow(localT - 1, 2);
+            renderSingleCard(card, i, total, currentPos, easeOutBack, mode);
+          }
+        });
+
+        if (centerTitle) {
+          centerTitle.style.opacity = String(easeOut);
+        }
+
+        if (elapsed < totalDur) {
+          requestAnimationFrame(stepMochiReturn);
+        } else {
+          emptyPullProgress = 0;
+          if (centerTitle) {
+            centerTitle.style.opacity = "";
+          }
+          bottomSwipeZone.classList.remove("hidden");
+          renderAllCards(1);
+          isTransitioning = false;
+        }
+      }
+
+      requestAnimationFrame(stepMochiReturn);
+    }
+  }
+
+  requestAnimationFrame(stepFlyUp);
+}
+
+// ==========================================
+// 受信待機（空の「！」）：丸タップ → 相手確認ポップアップ（「はい」押下後はそのまま待機）
+// ==========================================
+let isReceiveConnecting = false;
+let receiveConnectTimer = null;
+
+const receiveEmptyExcEl = document.getElementById("receive-empty-exclamation");
+const receiveExcDotEl = receiveEmptyExcEl ? receiveEmptyExcEl.querySelector(".receive-exc-dot") : null;
+
+if (receiveExcDotEl) {
+  receiveExcDotEl.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+  });
+
+  receiveExcDotEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (!isEmptySpaceMode || isTransitioning || isReceiveConnecting || isPeerConfirmOpen) return;
+
+    isReceiveConnecting = true;
+    phoneFrame.classList.add("is-connecting");
+    playClickTick(1260);
+
+    // 0.55秒後に「通信成立（仮）」として相手確認ポップアップを表示
+    receiveConnectTimer = setTimeout(() => {
+      isReceiveConnecting = false;
+      phoneFrame.classList.remove("is-connecting");
+      if (!isEmptySpaceMode) return;
+
+      isPeerConfirmOpen = true;
+      playClickTick(1340);
+
+      if (peerConfirmName) {
+        peerConfirmName.textContent = "相手端末 #02（仮）";
+      }
+      if (peerConfirmSub) {
+        peerConfirmSub.textContent = "「Instagram（@user_02）」をこの相手から受信しますか？";
+      }
+      if (peerConfirmModal) {
+        peerConfirmModal.classList.add("open");
+        peerConfirmModal.setAttribute("aria-hidden", "false");
+      }
+    }, 550);
+  });
+}
+
+// 確認モーダルで「はい」が押されたとき：受信モード中ならモーダルを閉じてそのまま置いておく
+if (peerConfirmYesBtn) {
+  peerConfirmYesBtn.addEventListener(
+    "click",
+    (e) => {
+      if (!isEmptySpaceMode) return;
+      e.stopImmediatePropagation();
+      playClickTick(1420);
+      closePeerConfirmModal();
+    },
+    true
+  );
 }
