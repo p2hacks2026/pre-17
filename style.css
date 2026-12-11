@@ -1,0 +1,196 @@
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: #e0e0e0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 100vh;
+  overflow: hidden;
+  font-family: sans-serif;
+}
+
+.phone-frame {
+  position: relative;
+  width: 100vw;
+  max-width: 390px;
+  height: 100vh;
+  max-height: 844px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  overflow: hidden;
+}
+
+/* 画面上部のページインジケーター（● ○） */
+.page-dots {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  z-index: 20;
+  transition: opacity 0.25s ease;
+}
+
+.phone-frame.menu-open .page-dots,
+.phone-frame.sending-step1 .page-dots {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1.5px solid #000000;
+  background: #ffffff;
+  cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.dot.active {
+  background: #000000;
+}
+
+/* ダイヤルステージ（常に中央固定・横ズレなし） */
+.dial-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  z-index: 5;
+}
+.dial-stage:active {
+  cursor: grabbing;
+}
+
+.dial-wheel {
+  position: absolute;
+  inset: 0;
+}
+
+/* 下部のドーム（通常時：直径300pxの小さな円弧） */
+.bottom-circle {
+  position: absolute;
+  bottom: -245px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 300px;
+  height: 300px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #000000;
+  z-index: 22;
+  pointer-events: none;
+  transition:
+    width 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 0.46s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width, height, bottom;
+}
+
+.bottom-circle.pulling {
+  transition: none;
+}
+
+/* メニュー展開時 */
+.bottom-circle.open {
+  width: 1120px;
+  height: 1120px;
+  bottom: -610px;
+  pointer-events: auto;
+  cursor: default;
+}
+
+/* ステップ1着地完了：画面下部（bottom: 42px）にピタッと着地した54pxの丸 */
+.bottom-circle.attached {
+  width: 54px;
+  height: 54px;
+  bottom: 42px;
+  transition:
+    width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    bottom 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* カード（アカウント側：幅68px × 高さ280px） */
+.card-item {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  width: 68px;
+  height: 280px;
+  margin-left: -34px;
+  background: #ffffff;
+  border: 2px solid #000000;
+  transform-origin: 50% 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  font-size: 24px;
+  color: #000000;
+  will-change: transform, opacity;
+}
+
+/* パッケージ側のカード */
+.card-item.package-card {
+  width: 148px;
+  height: 280px;
+  margin-left: -74px;
+}
+
+/* リセット戻り時用のスムーズトランジション */
+.card-item.hero-resetting {
+  transition:
+    transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    border-width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* 円とカードのあいだ〜円周辺の当たり判定 */
+.bottom-swipe-zone {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 248px;
+  height: 76px;
+  z-index: 25;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.bottom-swipe-zone.hidden {
+  pointer-events: none;
+}
+
+/* 着地後の「！」周辺の下スワイプ当たり判定（透明） */
+.exclamation-hit-zone {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 132px;
+  height: 300px;
+  z-index: 30;
+  touch-action: none;
+  cursor: grab;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.exclamation-hit-zone.active {
+  pointer-events: auto;
+}
+
+.exclamation-hit-zone:active {
+  cursor: grabbing;
+}

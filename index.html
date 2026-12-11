@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ホーム画面ワイヤーフレーム</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="phone-frame">
+    <!-- 上部インジケーター -->
+    <div class="page-dots">
+      <span class="dot active" data-page="0"></span>
+      <span class="dot" data-page="1"></span>
+    </div>
+
+    <!-- ダイヤルステージ -->
+    <div class="dial-stage" id="dial-stage">
+      <div class="dial-wheel" id="dial-wheel"></div>
+    </div>
+
+    <!-- 下部の円（ドーム / メニュー / ！の点） -->
+    <div class="bottom-circle" id="bottom-circle"></div>
+
+    <!-- 下部ドームの当たり判定 -->
+    <div class="bottom-swipe-zone" id="bottom-swipe-zone"></div>
+
+    <!-- 着地後の「！」周辺の下スワイプ用当たり判定 -->
+    <div class="exclamation-hit-zone" id="exclamation-hit-zone"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
