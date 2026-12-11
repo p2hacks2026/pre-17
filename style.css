@@ -1457,3 +1457,67 @@ body {
   opacity: 1;
   transform: translate(-50%, 0);
 }
+
+/* ==========================================
+   ステップ2（「i」回転＆停止状態）：レーダー消去・共通回転用スタイル
+   ========================================== */
+.phone-frame.sending-step2 .page-dots,
+.phone-frame.sending-step2 .center-title {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+.bottom-circle.is-dot-only {
+  width: 54px;
+  height: 54px;
+  bottom: 42px;
+  border-radius: 50%;
+  box-shadow: none;
+  animation: none;
+  transition: none;
+}
+
+.bottom-circle.is-dot-only::before,
+.bottom-circle.is-dot-only::after {
+  display: none;
+  animation: none;
+}
+
+.phone-frame.sending-step2::before {
+  content: "送信";
+  position: absolute;
+  top: 21%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: "Noto Sans JP", sans-serif;
+  font-size: 38px;
+  font-weight: 100;
+  letter-spacing: 0.12em;
+  color: var(--fg-color);
+  pointer-events: none;
+  z-index: 15;
+  animation: sendMinimalFade 0.35s ease forwards;
+}
+
+.phone-frame.sending-step2::after {
+  content: "上にスワイプして送信";
+  position: absolute;
+  top: calc(21% + 38px);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  font-family: "Noto Sans JP", sans-serif;
+  font-size: 12.5px;
+  font-weight: 200;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+  color: var(--fg-color);
+  opacity: 0.65;
+  pointer-events: none;
+  z-index: 15;
+  animation: sendMinimalFadeSub 0.45s ease forwards;
+}
+
+.exclamation-hit-zone.is-step2 {
+  bottom: 24px;
+  height: 320px;
+}

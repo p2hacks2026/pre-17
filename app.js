@@ -1847,43 +1847,104 @@ if (peerConfirmYesBtn) {
 }
 
 // ==========================================
-// 次の場面（ステップ2）：「！」が180度回転して「i」になり、その場でピタッと停止
+// 次の場面（ステップ2）：レーダーを消し、一拍おいて「！」が一緒にくるんと回転して「i」になる
 // ==========================================
 let isSendingStep2 = false;
 let isLaunchingI = false;
 let launchStartY = 0;
 let launchDeltaY = 0;
 
-// 回転開始時に実測した「！」の幾何学パラメータを保持
-let cachedExclamationGeometry = null;
-
-// 現在の「！」着地ポーズを基準に描画（extraFlyY で上方向へのスワイプ移動にも対応）
+// 「！」(angle=0) から「i」(angle=180) まで、棒と丸を1枚の剛体として厳密な同心円軌道で回転させる
 function renderRotatedIPose(heroCard, angleDeg, extraFlyY = 0, mode = modes[currentModeIndex]) {
-  renderExclamationPose(heroCard, 1, TARGET_LANDED_LIFT_Y - extraFlyY, mode);
+  const rad = (angleDeg * Math.PI) / 180;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
+
+  const scaleY = 0.7;
+  const scaleX = mode.targetScaleX;
+
+  const pivotFromBottom = 174;
+  const rCircle = 105;
+  const rBar = 34;
+
+  // 1. 丸の厳密な円軌道
+  const circleCenterX = -rCircle * sin;
+  const circleCenterY = pivotFromBottom - rCircle * cos + extraFlyY;
+  const circleBottom = circleCenterY - MERGED_CIRCLE_SIZE / 2;
+
+  // 2. 棒の厳密な円軌道（時計回り angleDeg のとき、中心から底辺(50% 100%)へのベクトルは (-98*sin, -98*cos)）
+  const barCenterX = rBar * sin;
+  const barCenterY = pivotFromBottom + rBar * cos + extraFlyY;
+
+  const barBaseX = barCenterX - 98 * sin;
+  const barBaseY = barCenterY - 98 * cos;
+
+  const cardTranslateX = barBaseX;
+  const cardTranslateY = 76 - barBaseY;
+
+  if (heroCard) {
+    heroCard.style.zIndex = "20";
+    heroCard.style.opacity = "1";
+    heroCard.style.transformOrigin = "50% 100%";
+    heroCard.style.transform = `translate(${cardTranslateX.toFixed(1)}px, ${cardTranslateY.toFixed(1)}px) rotate(${angleDeg.toFixed(1)}deg) scale(${scaleX}, ${scaleY})`;
+  }
+  if (bottomCircle) {
+    bottomCircle.style.opacity = "1";
+    bottomCircle.style.width = `${MERGED_CIRCLE_SIZE}px`;
+    bottomCircle.style.height = `${MERGED_CIRCLE_SIZE}px`;
+    bottomCircle.style.bottom = `${circleBottom.toFixed(1)}px`;
+    bottomCircle.style.transform = `translateX(calc(-50% + ${circleCenterX.toFixed(1)}px))`;
+  }
 }
 
-// 認証モーダルで「はい」を押した後：形を変えず「！」単品のまま綺麗に映る画面へ移行
+// 認証モーダルで「はい」を押した後：レーダーを消し、一拍おいて「！」が一緒にくるんと回転して「i」になる
 function proceedToNextSendScene() {
-  if (!isSendingStep1 || isTransitioning) return;
+  if (isSendingStep2) return;
+  isTransitioning = true;
   isSendingStep1 = false;
 
   phoneFrame.classList.remove("sending-step1");
   phoneFrame.classList.add("sending-step2");
+  exclamationHitZone.classList.remove("active");
 
   const mode = modes[currentModeIndex];
   const heroCard = cardElements[activeCenterIndex];
 
-  // 着地時の「！」（棒＋丸）の正しい位置とクラスをそのまま維持
+  // 1. レーダー波紋と発光（.attached）を消し、純粋な「！」（棒＋丸）だけにする
   clearPullCircleInlineStyles();
-  bottomCircle.classList.remove("pulling");
-  bottomCircle.classList.add("attached");
-  if (heroCard) {
-    renderExclamationPose(heroCard, 1, TARGET_LANDED_LIFT_Y, mode);
-  }
+  bottomCircle.classList.remove("attached", "pulling");
+  bottomCircle.classList.add("is-dot-only");
 
-  isSendingStep2 = true;
-  isTransitioning = false;
-  exclamationHitZone.classList.add("active", "is-step2");
+  // 着地状態の「！」（angle=0）を明示描画
+  renderRotatedIPose(heroCard, 0, 0, mode);
+
+  // 2. 一拍（450ms）置いてユーザーに「レーダーが消えて『！』だけになった状態」を見せてから回転開始
+  setTimeout(() => {
+    const rotateDur = 620;
+    const startTime = performance.now();
+
+    function animateRotateToI(now) {
+      const rawT = Math.min(1, (now - startTime) / rotateDur);
+      const ease = rawT < 0.5
+        ? 4 * rawT * rawT * rawT
+        : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      const angle = 180 * ease;
+
+      renderRotatedIPose(heroCard, angle, 0, mode);
+
+      if (rawT < 1) {
+        requestAnimationFrame(animateRotateToI);
+      } else {
+        renderRotatedIPose(heroCard, 180, 0, mode);
+        playClickTick(1460);
+        isSendingStep2 = true;
+        isTransitioning = false;
+        exclamationHitZone.classList.add("active", "is-step2");
+      }
+    }
+
+    requestAnimationFrame(animateRotateToI);
+  }, 450);
 }
 
 // ==========================================
@@ -1903,11 +1964,9 @@ exclamationHitZone.addEventListener("pointermove", (e) => {
   const heroCard = cardElements[activeCenterIndex];
 
   if (launchDeltaY < 0) {
-    // 指で上に押し上げた分だけ「i」が追従して持ち上がる
     const upDist = Math.min(260, -launchDeltaY * 0.95);
     renderRotatedIPose(heroCard, 180, upDist, modes[currentModeIndex]);
   } else {
-    // 下に引いた場合は少しだけ抵抗しながら下がる（キャンセル予兆）
     const downDist = -Math.min(36, launchDeltaY * 0.45);
     renderRotatedIPose(heroCard, 180, downDist, modes[currentModeIndex]);
   }
@@ -1989,7 +2048,11 @@ function launchIUpwardAndComplete(startUpY) {
       setTimeout(() => {
         clearPullCircleInlineStyles();
         bottomCircle.style.opacity = "";
-        bottomCircle.classList.remove("pulling");
+        bottomCircle.classList.remove("pulling", "is-dot-only");
+        if (heroCard) {
+          heroCard.style.opacity = "";
+          heroCard.style.transformOrigin = "";
+        }
         resetHeroCardBorder(heroCard);
         phoneFrame.classList.remove("sending-step2");
         bottomSwipeZone.classList.remove("hidden");
@@ -2022,6 +2085,14 @@ function cancelFromSendingStep2() {
   const heroCard = cardElements[activeCenterIndex];
   const mode = modes[currentModeIndex];
   const total = cardElements.length;
+
+  clearPullCircleInlineStyles();
+  bottomCircle.classList.remove("is-dot-only");
+  bottomCircle.classList.add("pulling");
+  if (heroCard) {
+    heroCard.style.transformOrigin = "50% 100%";
+  }
+
   const dur = 340;
   const startTime = performance.now();
 
