@@ -3,33 +3,39 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ホーム画面ワイヤーフレーム</title>
+  <title>Mobile Wireframe</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@100;200;300&family=Noto+Sans+JP:wght@100;200;300&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="phone-frame">
-    <!-- 上部インジケーター -->
+    <!-- 画面上部のページインジケーター -->
     <div class="page-dots">
-      <span class="dot active" data-page="0"></span>
-      <span class="dot" data-page="1"></span>
+      <div class="dot active" data-page="0"></div>
+      <div class="dot" data-page="1"></div>
     </div>
+
+    <!-- 中央カードのタイトル表示 -->
+    <div id="center-title" class="center-title"></div>
 
     <!-- ダイヤルステージ -->
-    <div class="dial-stage" id="dial-stage">
-      <div class="dial-wheel" id="dial-wheel"></div>
+    <div id="dial-stage" class="dial-stage">
+      <div id="dial-wheel" class="dial-wheel"></div>
     </div>
 
-    <!-- 詳細展開時の外側タップ検知レイヤー -->
-    <div class="detail-backdrop" id="detail-backdrop"></div>
+    <!-- 詳細展開時の背景・スワイプ用オーバーレイ -->
+    <div id="detail-backdrop" class="detail-backdrop"></div>
 
-    <!-- 下部の円（ドーム / メニュー / ！の点） -->
-    <div class="bottom-circle" id="bottom-circle"></div>
+    <!-- 下部のドーム -->
+    <div id="bottom-circle" class="bottom-circle"></div>
 
-    <!-- 下部ドームの当たり判定 -->
-    <div class="bottom-swipe-zone" id="bottom-swipe-zone"></div>
+    <!-- 下部スワイプ・タップ当たり判定 -->
+    <div id="bottom-swipe-zone" class="bottom-swipe-zone"></div>
 
-    <!-- 着地後の「！」周辺の下スワイプ用当たり判定 -->
-    <div class="exclamation-hit-zone" id="exclamation-hit-zone"></div>
+    <!-- 着地後の「！」下スワイプ当たり判定 -->
+    <div id="exclamation-hit-zone" class="exclamation-hit-zone"></div>
   </div>
 
   <script src="app.js"></script>

@@ -227,3 +227,43 @@ body {
 .exclamation-hit-zone:active {
   cursor: grabbing;
 }
+
+/* 中央カードのタイトル（極細・スタイリッシュなサンセリフ体） */
+.center-title {
+  position: absolute;
+  top: 170px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 86%;
+  text-align: center;
+  font-family: 'Montserrat', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-weight: 100;
+  font-size: 46px;
+  letter-spacing: 0.03em;
+  line-height: 1.25;
+  color: #000000;
+  z-index: 15;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+/* 日本語など長めのタイトルは少しサイズを抑えて綺麗に収める */
+.center-title.is-jp {
+  font-weight: 200;
+  font-size: 28px;
+  letter-spacing: 0.06em;
+  top: 182px;
+}
+
+.center-title.is-switching {
+  opacity: 0;
+  transform: translateX(-50%) translateY(4px);
+}
+
+.phone-frame.menu-open .center-title,
+.phone-frame.sending-step1 .center-title,
+.phone-frame.detail-open .center-title {
+  opacity: 0 !important;
+  pointer-events: none;
+}

@@ -6,6 +6,7 @@ const bottomCircle = document.getElementById("bottom-circle");
 const bottomSwipeZone = document.getElementById("bottom-swipe-zone");
 const exclamationHitZone = document.getElementById("exclamation-hit-zone");
 const dots = document.querySelectorAll(".dot");
+const centerTitle = document.getElementById("center-title");
 
 // 金庫ダイヤルの「カチッ」音
 let audioCtx = null;
@@ -40,7 +41,13 @@ const modes = [
     baseWidth: 68,
     baseHeight: 280,
     targetScaleX: 54 / 68,
-    items: [{ label: "1" }, { label: "2" }, { label: "+" }, { label: "3" }, { label: "4" }],
+    items: [
+      { label: "1", title: "Instagram" },
+      { label: "2", title: "Twitter" },
+      { label: "+", title: "アカウントを追加" },
+      { label: "3", title: "Discord" },
+      { label: "4", title: "GitHub" }
+    ],
     savedPos: 0
   },
   {
@@ -52,7 +59,13 @@ const modes = [
     baseWidth: 148,
     baseHeight: 280,
     targetScaleX: 54 / 148,
-    items: [{ label: "P1" }, { label: "P2" }, { label: "+" }, { label: "P3" }, { label: "P4" }],
+    items: [
+      { label: "P1", title: "Work" },
+      { label: "P2", title: "SNS Set" },
+      { label: "+", title: "パッケージを追加" },
+      { label: "P3", title: "Private" },
+      { label: "P4", title: "Design" }
+    ],
     savedPos: 0
   }
 ];
@@ -187,6 +200,38 @@ function getCenterCardIndex() {
   return 1;
 }
 
+let displayedTitleText = "";
+let titleSwitchTimer = null;
+
+function updateCenterTitle(immediate = false) {
+  if (!centerTitle) return;
+  const mode = modes[currentModeIndex];
+  const centerIdx = getCenterCardIndex();
+  const item = mode.items[centerIdx];
+  const nextTitle = item && item.title ? item.title : "";
+
+  if (nextTitle === displayedTitleText && !immediate) return;
+  displayedTitleText = nextTitle;
+
+  const isJapanese = /[^\x00-\x7F]/.test(nextTitle);
+
+  if (immediate) {
+    if (titleSwitchTimer) clearTimeout(titleSwitchTimer);
+    centerTitle.classList.remove("is-switching");
+    centerTitle.classList.toggle("is-jp", isJapanese);
+    centerTitle.textContent = nextTitle;
+    return;
+  }
+
+  centerTitle.classList.add("is-switching");
+  if (titleSwitchTimer) clearTimeout(titleSwitchTimer);
+  titleSwitchTimer = setTimeout(() => {
+    centerTitle.classList.toggle("is-jp", isJapanese);
+    centerTitle.textContent = nextTitle;
+    centerTitle.classList.remove("is-switching");
+  }, 90);
+}
+
 function renderSingleCard(card, index, total, pos, deploy, mode, spreadOffset = 0) {
   let rel = wrapSlot((index - 1) + pos, total);
 
@@ -230,6 +275,7 @@ function updateWheel(pos) {
     playClickTick(1100);
   }
   renderAllCards(1);
+  updateCenterTitle();
 }
 
 function startInertiaAndSnap() {
@@ -853,10 +899,11 @@ function handleStagePointerEnd(e) {
     return;
   }
 
+// ドラッグせずにカードをタップした場合 → 「+」も含めて詳細四角を展開
   if (tappedCard) {
     const cardIdx = Number(tappedCard.dataset.index);
     const item = modes[currentModeIndex].items[cardIdx];
-    if (item && item.label !== "+") {
+    if (item) {
       openCardDetail(cardIdx);
     }
   }
@@ -927,6 +974,7 @@ function switchModeWithWave(nextModeIndex, direction) {
       currentPos = newMode.savedPos;
       lastDetent = Math.round(currentPos);
       buildWheelCards(currentModeIndex);
+      updateCenterTitle(true);
       renderAllCards(0);
 
       setTimeout(() => {
@@ -1033,3 +1081,4 @@ dots.forEach((dot) => {
 // 初期表示
 buildWheelCards(0);
 renderAllCards(1);
+updateCenterTitle(true);
