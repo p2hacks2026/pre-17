@@ -3,6 +3,7 @@ const dialStage = document.getElementById("dial-stage");
 const dialWheel = document.getElementById("dial-wheel");
 const detailBackdrop = document.getElementById("detail-backdrop");
 const bottomCircle = document.getElementById("bottom-circle");
+const domeCloseHint = document.getElementById("dome-close-hint");
 const bottomSwipeZone = document.getElementById("bottom-swipe-zone");
 const exclamationHitZone = document.getElementById("exclamation-hit-zone");
 const dots = document.querySelectorAll(".dot");
@@ -765,6 +766,16 @@ function closeMenu() {
   phoneFrame.classList.remove("menu-open");
   bottomCircle.classList.remove("open");
   bottomSwipeZone.classList.remove("hidden");
+}
+
+if (domeCloseHint) {
+  domeCloseHint.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+  });
+  domeCloseHint.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeMenu();
+  });
 }
 
 let menuStartY = 0;

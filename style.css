@@ -267,3 +267,36 @@ body {
   opacity: 0 !important;
   pointer-events: none;
 }
+
+/* ドーム展開時のみ下部中央にフワッと浮かび上がる極細「∨」サイン */
+.dome-close-hint {
+  position: absolute;
+  bottom: 630px; /* bottom: -610px の円の中で画面下端から約20pxの位置 */
+  left: 50%;
+  transform: translateX(-50%) translateY(8px);
+  width: 140px;
+  height: 56px;
+  background: transparent;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.16s ease 0s, transform 0.16s ease 0s;
+}
+
+.bottom-circle.open .dome-close-hint {
+  opacity: 0.75;
+  transform: translateX(-50%) translateY(0);
+  pointer-events: auto;
+  /* ドームが開ききる直前にフワッと浮かび上がる */
+  transition: opacity 0.32s ease 0.22s, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1) 0.22s;
+}
+
+.bottom-circle.open .dome-close-hint:active {
+  opacity: 0.35;
+  transform: translateX(-50%) translateY(2px);
+}
