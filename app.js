@@ -1703,14 +1703,18 @@ function switchModeWithWave(nextModeIndex, direction) {
 // 下部当たり判定のタップ・スワイプ検知
 let zonePointerId = null;
 let zoneStartX = 0;
+let zoneStartY = 0;
 let zoneDeltaX = 0;
+let zoneDeltaY = 0;
 
 bottomSwipeZone.addEventListener("pointerdown", (e) => {
   if (zonePointerId !== null) return;
   if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
   zonePointerId = e.pointerId;
   zoneStartX = e.clientX;
+  zoneStartY = e.clientY;
   zoneDeltaX = 0;
+  zoneDeltaY = 0;
   bottomSwipeZone.setPointerCapture(e.pointerId);
 });
 
@@ -1718,6 +1722,7 @@ bottomSwipeZone.addEventListener("pointermove", (e) => {
   if (e.pointerId !== zonePointerId) return;
   if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
   zoneDeltaX = e.clientX - zoneStartX;
+  zoneDeltaY = e.clientY - zoneStartY;
 });
 
 function handleZonePointerEnd(e) {
@@ -1727,11 +1732,19 @@ function handleZonePointerEnd(e) {
     bottomSwipeZone.releasePointerCapture(e.pointerId);
   }
 
-  if (Math.abs(zoneDeltaX) < 12) {
+  // 上へのフリック（24px以上上へスワイプ）でメニューを開く
+  if (zoneDeltaY < -24 && Math.abs(zoneDeltaY) >= Math.abs(zoneDeltaX) * 0.8) {
     openMenu();
     return;
   }
 
+  // タップ（移動距離が小さい場合）でもメニューを開く
+  if (Math.hypot(zoneDeltaX, zoneDeltaY) < 12) {
+    openMenu();
+    return;
+  }
+
+  // 左右スワイプによるモード切替
   if (zoneDeltaX < -32 && currentModeIndex === 0) {
     switchModeWithWave(1, -1);
   } else if (zoneDeltaX > 32 && currentModeIndex === 1) {
@@ -1741,6 +1754,7 @@ function handleZonePointerEnd(e) {
 
 bottomSwipeZone.addEventListener("pointerup", handleZonePointerEnd);
 bottomSwipeZone.addEventListener("pointercancel", handleZonePointerEnd);
+
 modeSwitchBtns.forEach((btn) => {
   btn.addEventListener("click", () => {
     if (isMenuOpen || isSendingStep1 || isSendingStep2 || isDetailOpen || isTransitioning) return;
