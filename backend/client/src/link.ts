@@ -145,8 +145,13 @@ export function sanitizePayload(raw: unknown): Result<SafeLink[]> {
     return { ok: false, error: 'INVALID_LINK' };
   }
 
-  if (candidate.items.length === 0 || candidate.items.length > MAX_ITEMS) {
+  if (candidate.items.length > MAX_ITEMS) {
     return { ok: false, error: 'INVALID_LINK' };
+  }
+
+  // 空の「！」（受信のみ側の送信完了通知）を正常ペイロードとして受理する
+  if (candidate.items.length === 0) {
+    return { ok: true, data: [] };
   }
 
   const safeLinks: SafeLink[] = [];
@@ -183,11 +188,17 @@ export function sanitizePayload(raw: unknown): Result<SafeLink[]> {
     }
     seen.add(dedupeKey);
 
+    const hue =
+      typeof item.hue === 'number' && Number.isFinite(item.hue) && item.hue >= 0 && item.hue <= 360
+        ? Math.round(item.hue)
+        : undefined;
+
     safeLinks.push({
       type: item.type as ContactItem['type'],
       label,
       value,
       domain: validated.data,
+      ...(hue !== undefined ? { hue } : {}),
     });
   }
 

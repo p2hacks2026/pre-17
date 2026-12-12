@@ -20,7 +20,7 @@ export interface ContactItem {
 /** 送信側から受信側へ一括転送するペイロード */
 export interface SharePayload {
   version: number;
-  items: Array<Pick<ContactItem, 'type' | 'label' | 'value'>>;
+  items: Array<Pick<ContactItem, 'type' | 'label' | 'value'> & { hue?: number }>;
 }
 
 /** スキーム検証・サニタイズ済みの安全なリンク */
@@ -29,6 +29,7 @@ export interface SafeLink {
   label: string;
   value: string;
   domain: string;
+  hue?: number;
 }
 
 /** 受信履歴レコード（端末ローカル保存用・最大 50 件保持） */

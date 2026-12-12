@@ -114,6 +114,21 @@ interface OnboardingSnsPreset {
   defaultUrl: string;
 }
 
+export interface SharedProfilePayload {
+  v: 1;
+  items: Array<{
+    id: string;
+    type: ContactItem['type'];
+    label: string;
+    value: string;
+  }>;
+  templates: Array<{
+    id: string;
+    name: string;
+    itemIds: string[];
+  }>;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const GX = 180;
 const GY = 380;
@@ -153,6 +168,14 @@ const ONBOARDING_SNS_PRESETS: readonly OnboardingSnsPreset[] = [
     type: 'sns',
     service: 'line',
     defaultUrl: 'https://line.me/',
+  },
+  {
+    key: 'discord',
+    displayName: 'Discord',
+    itemLabel: 'Discord',
+    subLabel: 'discord.com',
+    type: 'sns',
+    defaultUrl: 'https://discord.com/users/',
   },
   {
     key: 'github',
@@ -318,6 +341,98 @@ function formatDate(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function encodeUtf8Base64Url(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeUtf8Base64Url(encoded: string): string {
+  const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  const padded = normalized + '='.repeat(padLen);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+const VALID_CONTACT_TYPES = new Set<ContactItem['type']>(['sns', 'phone', 'email', 'url']);
+
+/**
+ * クエリパラメータ `?share_profile=...` の UTF-8 Base64 文字列をデコード・検証して返す。
+ */
+export function decodeShareProfileParam(encoded: string): SharedProfilePayload | null {
+  try {
+    const json = decodeUtf8Base64Url(encoded.trim());
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const rawItems = Array.isArray(obj.items) ? obj.items : [];
+    const rawTemplates = Array.isArray(obj.templates) ? obj.templates : [];
+
+    const items: SharedProfilePayload['items'] = [];
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const e = entry as Record<string, unknown>;
+      const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : '';
+      const type =
+        typeof e.type === 'string' && VALID_CONTACT_TYPES.has(e.type as ContactItem['type'])
+          ? (e.type as ContactItem['type'])
+          : null;
+      const label = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : '';
+      const value = typeof e.value === 'string' && e.value.trim() ? e.value.trim() : '';
+      if (!id || !type || !label || !value) {
+        continue;
+      }
+      items.push({ id, type, label, value });
+    }
+
+    const templates: SharedProfilePayload['templates'] = [];
+    for (const entry of rawTemplates) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const e = entry as Record<string, unknown>;
+      const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : '';
+      const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : '';
+      const itemIds = Array.isArray(e.itemIds)
+        ? e.itemIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+      if (!id || !name || itemIds.length === 0) {
+        continue;
+      }
+      templates.push({ id, name, itemIds });
+    }
+
+    if (items.length === 0 && templates.length === 0) {
+      return null;
+    }
+    return { v: 1, items, templates };
+  } catch {
+    return null;
+  }
+}
+
+function isInAppBrowser(): boolean {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const ua = navigator.userAgent || '';
+  return /Line\/|Discord|Instagram|FBAN|FBAV|FB_IAB|Twitter|MicroMessenger|BytedanceWebview/i.test(
+    ua,
+  );
 }
 
 function glyphMarkup(kind: 'alert' | 'info', color: string): string {
@@ -547,9 +662,28 @@ let currentReceivedLinks: SafeLink[] = [];
 let activeTransfer: ActiveTransferContext | null = null;
 let matchedSession: Session | null = null;
 let closeEditorAfterSave = false;
+let pendingEditorToast: string | null = null;
 let isBulkSavingOnboarding = false;
 let onboardingSaveError: ErrorCode | null = null;
 let themeOverride: 'system' | 'light' | 'dark' = 'system';
+let pendingRestoredToast: string | null = null;
+let zoomGuardsBound = false;
+
+/**
+ * `main.ts` から `?share_profile=` 復元完了を通知するためのフック（オンボーディング抑制＋トースト表示）。
+ */
+export function notifyProfileRestored(itemCount: number, templateCount: number): void {
+  markOnboarded();
+  const msg =
+    templateCount > 0
+      ? `データを引き継ぎました（リンク${itemCount}件・プリセット${templateCount}件）`
+      : `データを引き継ぎました（リンク${itemCount}件）`;
+  if (mounted) {
+    showPhoneToast(msg, 3600);
+  } else {
+    pendingRestoredToast = msg;
+  }
+}
 
 /**
  * `main.ts` から手動接触テスト関数を注入するためのフック（疎結合維持）。
@@ -600,6 +734,7 @@ let pdotEl!: HTMLDivElement;
 let menuScrimEl!: HTMLDivElement;
 let menuSheetEl!: HTMLDivElement;
 let menuScrollEl!: HTMLDivElement;
+let menuCloseDomeEl!: HTMLDivElement;
 let themeBtnEl!: HTMLButtonElement;
 
 let editEl!: HTMLDivElement;
@@ -623,12 +758,22 @@ let cfVerifyEl!: HTMLDivElement;
 let cfCardEl!: HTMLDivElement;
 let flyOverlayEl!: HTMLDivElement;
 let recvOverlayEl!: HTMLDivElement;
+let recvTitleEl!: HTMLDivElement;
+let recvSubEl!: HTMLDivElement;
 let recvListEl!: HTMLDivElement;
+let failOverlayEl!: HTMLDivElement;
+let failTextEl!: HTMLDivElement;
 let onboardOverlayEl!: HTMLDivElement;
 let onboardGridEl!: HTMLDivElement;
 let onboardStatusEl!: HTMLDivElement;
 let onboardErrEl!: HTMLDivElement;
 let onboardStartBtn!: HTMLButtonElement;
+let historyModalEl!: HTMLDivElement;
+let historyModalTitleEl!: HTMLHeadingElement;
+let historySearchInput!: HTMLInputElement;
+let historyModalMetaEl!: HTMLDivElement;
+let historyModalListEl!: HTMLDivElement;
+let iabBannerEl!: HTMLDivElement;
 let phoneToastEl!: HTMLDivElement;
 
 // SVG refs
@@ -642,8 +787,9 @@ let sFlyFi!: SVGGElement;
 let sFlyFh!: SVGGElement;
 let sFlyFt1!: SVGRectElement;
 let sFlyFt2!: SVGRectElement;
-let sFailFg!: SVGGElement;
-let sFailText!: SVGTextElement;
+let sFailStem!: SVGGElement;
+let sFailDot!: SVGGElement;
+let sFailShadow!: SVGEllipseElement;
 let sConfirmTitle!: SVGTextElement;
 let sConfirmEmoji!: SVGTextElement;
 let sConfirmCode!: SVGTextElement;
@@ -674,6 +820,11 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let deferredHueTimer: ReturnType<typeof setTimeout> | null = null;
 let recvCardsTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRecvReveal = false;
+let backendReceiveTriggered = false;
+let lockedSendColors: [number, number] | null = null;
+let lockedSendIsEmpty = false;
+let historyModalOpen = false;
+const expandedHistoryIds = new Set<string>();
 
 // Dial state
 const modes: [ModeConfig, ModeConfig] = [
@@ -739,10 +890,24 @@ let edSp!: Sp;
 let wgs!: Sp;
 let arcS!: Sp;
 let angSp!: Sp;
-let fsx!: Sp;
+let failStemSp!: Sp;
+let failDotSq!: Sp;
 let yesP!: Sp;
 let noP!: Sp;
 let LY: [Sp, Sp, Sp];
+
+// Fail physics state ("i" head detaches, falls to FLOOR, bounces, rolls off)
+const FAIL = {
+  x: GX,
+  y: GY - 65,
+  vx: 0,
+  vy: 0,
+  ang: 0,
+  om: 0,
+  bounces: 0,
+  rolling: false,
+  t: 0,
+};
 
 // Wait animation state
 const W = {
@@ -800,33 +965,84 @@ function showPhoneToast(msg: string, ms = 3000): void {
   }, ms);
 }
 
-function setHue(h: number): void {
-  HH = h;
-  phoneEl.style.setProperty('--h', String(Math.round(h)));
+function lerpHue(h1: number, h2: number, t: number): number {
+  const a = ((h1 % 360) + 360) % 360;
+  const b = ((h2 % 360) + 360) % 360;
+  let diff = b - a;
+  if (diff > 180) diff -= 360;
+  if (diff < -180) diff += 360;
+  return (((a + diff * t) % 360) + 360) % 360;
+}
+
+function resolveHueForSafeLink(link: SafeLink, fallbackIdx: number): number {
+  if (
+    typeof link.hue === 'number' &&
+    Number.isFinite(link.hue) &&
+    link.hue >= 0 &&
+    link.hue <= 360
+  ) {
+    return Math.round(link.hue);
+  }
+  // hue 未付与時はリンク内容からパレット色を決定的に算出
+  const key = `${link.type}:${link.domain}:${link.value}`;
+  let hash = 2166136261;
+  for (let i = 0; i < key.length; i += 1) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const paletteIdx = (hash >>> 0) % CARD_HUE_PALETTE.length;
+  return CARD_HUE_PALETTE[paletteIdx] ?? hueForOrderIndex(fallbackIdx);
+}
+
+function resolveReceivedHues(links: SafeLink[]): [number, number] {
+  if (links.length === 0) {
+    return [EMPTY_HUE, EMPTY_HUE];
+  }
+  const firstHue = resolveHueForSafeLink(links[0]!, 0);
+  if (links.length === 1) {
+    return [firstHue, firstHue];
+  }
+  let secondHue: number | null = null;
+  for (let i = 1; i < links.length; i += 1) {
+    const candidate = resolveHueForSafeLink(links[i]!, i);
+    if (candidate !== firstHue) {
+      secondHue = candidate;
+      break;
+    }
+  }
+  return [firstHue, secondHue ?? (firstHue + 45) % 360];
+}
+
+function setHue(h: number, secondHue?: number): void {
+  const h1 = ((Math.round(h) % 360) + 360) % 360;
+  const h2 = secondHue !== undefined ? ((Math.round(secondHue) % 360) + 360) % 360 : h1;
+  HH = h1;
+  phoneEl.style.setProperty('--h', String(h1));
   const L: Array<[number, number, number]> = [
-    [0, 93, 80],
-    [0.18, 78, 75],
-    [0.4, 56, 78],
-    [0.55, 46, 80],
-    [0.7, 44, 75],
-    [0.85, 50, 85],
-    [1, 52, 90],
+    [0, 88, 82],
+    [0.18, 76, 78],
+    [0.4, 58, 76],
+    [0.55, 52, 78],
+    [0.72, 48, 76],
+    [0.86, 46, 80],
+    [1, 42, 84],
   ];
   const lg = svgEl.querySelector('#lg');
   if (lg) {
     const ls = lg.children;
     for (let i = 0; i < ls.length && i < L.length; i += 1) {
       const [t, lVal, sVal] = L[i]!;
-      const hue = h + 70 * Math.max(0, (t - 0.4) / 0.6);
+      const mixT = clamp((t - 0.2) / 0.7, 0, 1);
+      const hue = lerpHue(h1, h2, mixT);
       ls[i]!.setAttribute('stop-color', `hsl(${hue.toFixed(0)} ${sVal}% ${lVal}%)`);
     }
   }
   const G: Array<[number, number, number]> = [
-    [h + 70, 92, 50],
-    [h + 70, 92, 50],
-    [h + 35, 72, 46],
-    [h, 80, 46],
-    [h, 60, 92],
+    [h1, 74, 56],
+    [h1, 74, 54],
+    [lerpHue(h1, h2, 0.5), 74, 52],
+    [h2, 74, 52],
+    [h2, 74, 56],
   ];
   const gg = svgEl.querySelector('#gg');
   if (gg) {
@@ -930,26 +1146,12 @@ function buildModeEntries(): void {
       template: tpl,
     };
   });
-  if (pkgEntries.length === 0 && currentItems.length > 0) {
-    const [topHue, bottomHue] = resolvePackageHues(currentItems, 0, itemHueById, null);
-    pkgEntries.push({
-      kind: 'package',
-      id: '__all_pkg__',
-      label: 'すべて',
-      title: 'すべてのリンク',
-      subtitle: `${currentItems.length}件のリンクを一括送信`,
-      hue: topHue,
-      innerHues: [topHue, bottomHue],
-      itemIds: currentItems.map((i) => i.id),
-      items: [...currentItems],
-    });
-  }
   pkgEntries.push({
     kind: 'plus',
     id: '__plus_pkg__',
     label: '+',
     title: 'パッケージ作成 / 受信のみ',
-    subtitle: 'ダブルタップで追加 ・ ↑で受信のみ',
+    subtitle: 'ダブルタップで作成 ・ ↑で受信のみ',
     hue: null,
     innerHues: null,
     itemIds: [],
@@ -1003,28 +1205,70 @@ function refreshInfo(force = false): void {
     return;
   }
   infoKey = key;
-  const isEmpty = entry.kind === 'plus' || entry.itemIds.length === 0;
-  phoneEl.toggleAttribute('data-empty', isEmpty);
+  if (lockedSendColors === null) {
+    const isEmpty = entry.kind === 'plus' || entry.itemIds.length === 0;
+    phoneEl.toggleAttribute('data-empty', isEmpty);
+  }
   infTitleEl.textContent = entry.title;
   infSubEl.textContent = entry.subtitle;
   infoSp.set(0);
   infoSp.go(1);
 }
 
+function lockSendColors(entry: DialItemEntry): void {
+  if (deferredHueTimer !== null) {
+    clearTimeout(deferredHueTimer);
+    deferredHueTimer = null;
+  }
+  const isEmpty = entry.kind === 'plus' || entry.itemIds.length === 0;
+  lockedSendIsEmpty = isEmpty;
+  const inn = entry.innerHues;
+  if (isEmpty) {
+    lockedSendColors = [EMPTY_HUE, EMPTY_HUE];
+  } else if (inn) {
+    lockedSendColors = [inn[0], inn[1]];
+  } else {
+    const h = entry.hue === null ? EMPTY_HUE : entry.hue;
+    lockedSendColors = [h, h];
+  }
+
+  const [topHue, bottomHue] = lockedSendColors;
+  phoneEl.toggleAttribute('data-empty', lockedSendIsEmpty);
+  setHue(topHue, bottomHue);
+  if (lockedSendIsEmpty) {
+    phoneEl.style.removeProperty('--sel');
+    phoneEl.style.setProperty('--sel-a', 'var(--sel)');
+    phoneEl.style.setProperty('--sel-b', 'var(--sel)');
+  } else {
+    phoneEl.style.setProperty('--sel', `hsl(${topHue} 70% var(--ringL))`);
+    if (inn) {
+      phoneEl.style.setProperty('--sel-a', `hsl(${topHue} 72% var(--ringL))`);
+      phoneEl.style.setProperty('--sel-b', `hsl(${bottomHue} 72% var(--ringL))`);
+    } else {
+      phoneEl.style.setProperty('--sel-a', `hsl(${topHue} 70% var(--ringL))`);
+      phoneEl.style.setProperty('--sel-b', `hsl(${bottomHue} 70% var(--ringL))`);
+    }
+  }
+  pairKey = `locked:${topHue},${bottomHue}:${lockedSendIsEmpty ? 1 : 0}`;
+}
+
 function updSel(force = false): void {
+  if (lockedSendColors !== null) {
+    return;
+  }
   if (deferredHueTimer !== null) {
     clearTimeout(deferredHueTimer);
     deferredHueTimer = null;
   }
   const entry = currentEntry();
   const h = entry.hue === null ? EMPTY_HUE : entry.hue;
-  refreshInfo(force);
-  if (h !== HH || force) {
-    setHue(h);
-  }
   const inn = entry.innerHues;
+  refreshInfo(force);
   const innKey = inn ? `${inn[0]},${inn[1]}` : '';
   const key = `${currentModeIndex}:${selIdx()}:${entry.id}:${h}:${innKey}`;
+  if (h !== HH || key !== pairKey || force) {
+    setHue(h, inn ? inn[1] : h);
+  }
   if (key !== pairKey || force) {
     pairKey = key;
     phoneEl.style.setProperty('--sel-a', inn ? `hsl(${inn[0]} 72% var(--ringL))` : 'var(--sel)');
@@ -1102,6 +1346,8 @@ function rebuildModesData(preservePos = true): void {
       modes[m]!.savedPos = 0;
     } else if (len <= 2) {
       modes[m]!.savedPos = clamp(Math.round(modes[m]!.savedPos), -(len - 1), 0);
+    } else {
+      modes[m]!.savedPos = Math.round(modes[m]!.savedPos);
     }
   }
   const activeLen = modes[currentModeIndex]!.items.length;
@@ -1179,7 +1425,7 @@ function drawDn(): void {
 }
 
 function isHomeInteractive(): boolean {
-  return curStep === 'home' && !busy && !menuOpen && !onboardingOpen;
+  return curStep === 'home' && !busy && !menuOpen && !onboardingOpen && !historyModalOpen;
 }
 
 function pkgMode(): boolean {
@@ -1234,10 +1480,21 @@ function endPullVisual(): void {
 }
 
 function resetHome(delay = true): void {
+  // 送信フロー中のカラーロックと受信フラグはホーム復帰時のみ解除する
+  lockedSendColors = null;
+  lockedSendIsEmpty = false;
+  backendReceiveTriggered = false;
+  phoneEl.style.removeProperty('--sel');
+  pairKey = '';
+
+  if (historyModalOpen) {
+    closeHistoryModal();
+  }
   if (menuOpen) {
     menuOpen = false;
     menuSp.set(0);
     menuSheetEl.classList.remove('on');
+    menuCloseDomeEl.classList.remove('on');
     menuScrimEl.style.pointerEvents = 'none';
   }
   pullOn = false;
@@ -1367,17 +1624,261 @@ function drawMenu(): void {
     bottomCircleEl.style.bottom = `${(-245 - 365 * m).toFixed(1)}px`;
   }
   menuSheetEl.style.opacity = clamp((m - 0.45) * 2.2, 0, 1).toFixed(3);
+  const domeVis = clamp((m - 0.35) * 1.85, 0, 1);
+  const domeTy = (1 - clamp(m, 0, 1)) * 72;
+  menuCloseDomeEl.style.opacity = domeVis.toFixed(3);
+  menuCloseDomeEl.style.transform = `translateX(-50%) translateY(${domeTy.toFixed(1)}px)`;
 }
 
 function setMenu(open: boolean, v?: number, fetchHistory = true): void {
   menuOpen = open;
   menuSheetEl.classList.toggle('on', open);
+  menuCloseDomeEl.classList.toggle('on', open);
   menuScrimEl.style.pointerEvents = open ? 'auto' : 'none';
   infoVis.go(open ? 0 : 1);
   menuSp.go(open ? 1 : 0, v);
   if (open && fetchHistory && boundHandlers) {
     boundHandlers.onOpenHistory();
   }
+}
+
+async function copyShareProfileUrl(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  if (currentItems.length === 0 && currentTemplates.length === 0) {
+    showPhoneToast('引き継ぐリンク・プリセットがありません', 2600);
+    return;
+  }
+  try {
+    const payload: SharedProfilePayload = {
+      v: 1,
+      items: currentItems.map((it) => ({
+        id: it.id,
+        type: it.type,
+        label: it.label,
+        value: it.value,
+      })),
+      templates: currentTemplates.map((tpl) => ({
+        id: tpl.id,
+        name: tpl.name,
+        itemIds: [...tpl.itemIds],
+      })),
+    };
+    const encoded = encodeUtf8Base64Url(JSON.stringify(payload));
+    const url = new URL(window.location.href);
+    url.searchParams.set('share_profile', encoded);
+    const shareUrl = url.toString();
+
+    let copied = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    if (!copied && typeof document !== 'undefined') {
+      const ta = document.createElement('textarea');
+      ta.value = shareUrl;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, shareUrl.length);
+      try {
+        copied = document.execCommand('copy');
+      } catch {
+        copied = false;
+      }
+      ta.remove();
+    }
+    if (copied) {
+      playClickTick(1240);
+      showPhoneToast('引き継ぎURLをコピーしました！Safari/Chromeで開いてください', 3400);
+    } else if (typeof window.prompt === 'function') {
+      window.prompt('引き継ぎURLをコピーして標準ブラウザで開いてください', shareUrl);
+    } else {
+      showPhoneToast('コピーに失敗しました', 2600);
+    }
+  } catch {
+    showPhoneToast('引き継ぎURLの生成に失敗しました', 2600);
+  }
+}
+
+function createHistoryRecordElement(rec: ReceivedRecord): HTMLElement | null {
+  if (!rec.links || rec.links.length === 0) {
+    return null;
+  }
+
+  // 単一リンク受信
+  if (rec.links.length === 1) {
+    const link = rec.links[0]!;
+    const row = document.createElement('div');
+    row.className = 'mn-row';
+
+    const meta = document.createElement('div');
+    meta.className = 'mn-row-meta';
+    const mainText = document.createElement('div');
+    mainText.textContent = link.label;
+    const subText = document.createElement('div');
+    subText.className = 'mn-row-sub';
+    subText.textContent = `${link.domain} · ${formatDate(rec.receivedAt)}`;
+    meta.append(mainText, subText);
+
+    const ch = document.createElement('span');
+    ch.className = 'ch';
+    ch.textContent = '›';
+
+    row.append(meta, ch);
+    row.addEventListener('click', (e) => {
+      e.stopPropagation();
+      boundHandlers?.onOpenLink(link);
+    });
+    return row;
+  }
+
+  // プリセット（複数リンクまとまり）受信
+  const wrapper = document.createElement('div');
+  wrapper.className = `mn-preset${expandedHistoryIds.has(rec.id) ? ' expanded' : ''}`;
+
+  const head = document.createElement('div');
+  head.className = 'mn-preset-head';
+
+  const badge = document.createElement('span');
+  badge.className = 'mn-preset-badge';
+  badge.textContent = String(rec.links.length);
+
+  const meta = document.createElement('div');
+  meta.className = 'mn-row-meta';
+  const mainText = document.createElement('div');
+  mainText.textContent = `プリセット（${rec.links.length}件のリンク）`;
+  const subText = document.createElement('div');
+  subText.className = 'mn-row-sub';
+  const previewLabels = rec.links.map((l) => l.label).join('・');
+  subText.textContent = `${previewLabels} · ${formatDate(rec.receivedAt)}`;
+  meta.append(mainText, subText);
+
+  const ch = document.createElement('span');
+  ch.className = 'ch';
+  ch.textContent = '›';
+
+  head.append(badge, meta, ch);
+  head.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isNowExpanded = !wrapper.classList.contains('expanded');
+    wrapper.classList.toggle('expanded', isNowExpanded);
+    if (isNowExpanded) {
+      expandedHistoryIds.add(rec.id);
+    } else {
+      expandedHistoryIds.delete(rec.id);
+    }
+    playClickTick(isNowExpanded ? 1120 : 860);
+  });
+
+  const body = document.createElement('div');
+  body.className = 'mn-preset-body';
+
+  rec.links.forEach((link, idx) => {
+    const subRow = document.createElement('div');
+    subRow.className = 'mn-sub-row';
+
+    const dot = document.createElement('span');
+    dot.className = 'mn-sub-dot';
+    dot.style.setProperty('--rh', String(hueForOrderIndex(idx)));
+
+    const subMeta = document.createElement('div');
+    subMeta.className = 'mn-row-meta';
+    const subTitle = document.createElement('div');
+    subTitle.textContent = link.label;
+    const subUrl = document.createElement('div');
+    subUrl.className = 'mn-row-sub';
+    subUrl.textContent = `${link.domain} · ${link.value}`;
+    subMeta.append(subTitle, subUrl);
+
+    const openTag = document.createElement('span');
+    openTag.className = 'mn-sub-open';
+    openTag.textContent = '開く ›';
+
+    subRow.append(dot, subMeta, openTag);
+    subRow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      boundHandlers?.onOpenLink(link);
+    });
+    body.appendChild(subRow);
+  });
+
+  wrapper.append(head, body);
+  return wrapper;
+}
+
+function renderHistoryModalList(): void {
+  if (!mounted) {
+    return;
+  }
+  const allRecords = currentHistory.slice(0, 50);
+  const query = historySearchInput.value.trim().toLowerCase();
+  const filtered = query
+    ? allRecords.filter((rec) => {
+        const isPresetMatch = rec.links.length > 1 && 'プリセット'.includes(query);
+        const dateMatch = formatDate(rec.receivedAt).toLowerCase().includes(query);
+        const linkMatch = rec.links.some(
+          (l) =>
+            l.label.toLowerCase().includes(query) ||
+            l.domain.toLowerCase().includes(query) ||
+            l.value.toLowerCase().includes(query),
+        );
+        return isPresetMatch || dateMatch || linkMatch;
+      })
+    : allRecords;
+
+  historyModalTitleEl.textContent = `受信履歴（全${allRecords.length}件）`;
+  historyModalMetaEl.textContent = query
+    ? `「${historySearchInput.value.trim()}」の検索結果：${filtered.length}件`
+    : `最新 ${allRecords.length} / 50 件を表示中`;
+
+  historyModalListEl.innerHTML = '';
+  const listBox = document.createElement('div');
+  listBox.className = 'mn-list';
+
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'mn-empty';
+    empty.textContent = query
+      ? '条件に一致する受信履歴が見つかりませんでした。'
+      : 'まだ受信履歴はありません。';
+    listBox.appendChild(empty);
+  } else {
+    for (const rec of filtered) {
+      const el = createHistoryRecordElement(rec);
+      if (el) {
+        listBox.appendChild(el);
+      }
+    }
+  }
+  historyModalListEl.appendChild(listBox);
+}
+
+function openHistoryModal(): void {
+  if (!mounted) {
+    return;
+  }
+  historyModalOpen = true;
+  historySearchInput.value = '';
+  renderHistoryModalList();
+  historyModalEl.classList.add('on');
+  historyModalListEl.scrollTop = 0;
+}
+
+function closeHistoryModal(): void {
+  if (!mounted) {
+    return;
+  }
+  historyModalOpen = false;
+  historyModalEl.classList.remove('on');
 }
 
 function renderHistoryMenu(): void {
@@ -1397,52 +1898,61 @@ function renderHistoryMenu(): void {
   if (currentHistory.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'mn-empty';
-    empty.textContent = 'まだ受信履歴はありません。受け取ったリンクは最大50件まで端末内に自動保存されます。';
+    empty.textContent =
+      'まだ受信履歴はありません。受け取ったリンクは最大50件まで端末内に自動保存されます。';
     listBox.appendChild(empty);
   } else {
-    for (const rec of currentHistory) {
-      for (const link of rec.links) {
-        const row = document.createElement('div');
-        row.className = 'mn-row';
-
-        const meta = document.createElement('div');
-        meta.className = 'mn-row-meta';
-        const mainText = document.createElement('div');
-        mainText.textContent = link.label;
-        const subText = document.createElement('div');
-        subText.className = 'mn-row-sub';
-        subText.textContent = `${link.domain} · ${formatDate(rec.receivedAt)}`;
-        meta.append(mainText, subText);
-
-        const ch = document.createElement('span');
-        ch.className = 'ch';
-        ch.textContent = '›';
-
-        row.append(meta, ch);
-        row.addEventListener('click', (e) => {
-          e.stopPropagation();
-          boundHandlers?.onOpenLink(link);
-        });
-        listBox.appendChild(row);
+    const latestFive = currentHistory.slice(0, 5);
+    for (const rec of latestFive) {
+      const el = createHistoryRecordElement(rec);
+      if (el) {
+        listBox.appendChild(el);
       }
     }
   }
   menuScrollEl.appendChild(listBox);
 
-  // PWA guidance card
-  const pwaTitle = document.createElement('div');
-  pwaTitle.className = 'mn-sec-title';
-  pwaTitle.textContent = 'アプリのように使う（ホーム画面に追加）';
-  menuScrollEl.appendChild(pwaTitle);
+  if (currentHistory.length > 5) {
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'mn-more-btn';
+    moreBtn.textContent = `もっと表示（全${currentHistory.length}件）`;
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playClickTick(1080);
+      openHistoryModal();
+    });
+    menuScrollEl.appendChild(moreBtn);
+  }
 
-  const pwaCard = document.createElement('div');
-  pwaCard.className = 'mn-pwa-card';
-  pwaCard.innerHTML =
-    '<strong>ホーム画面に追加（PWA）</strong>' +
-    'iPhone / iPad (Safari): 共有ボタン →「ホーム画面に追加」<br>' +
-    'Android (Chrome): 右上メニュー →「ホーム画面に追加」<br>' +
-    '※ アカウント登録不要・データはすべて端末内のみに保存されます。';
-  menuScrollEl.appendChild(pwaCard);
+  // 別ブラウザ引き継ぎ（LINE / Discord 等アプリ内ブラウザ → Safari / Chrome）
+  const transferWrap = document.createElement('div');
+  transferWrap.className = 'mn-transfer-wrap';
+
+  const transferTitle = document.createElement('div');
+  transferTitle.className = 'mn-sec-title';
+  transferTitle.textContent = 'データ引き継ぎ';
+
+  const transferBtn = document.createElement('button');
+  transferBtn.type = 'button';
+  transferBtn.className = 'mn-transfer-btn';
+  transferBtn.textContent = '別ブラウザへデータを引き継ぐ（URLコピー）';
+  transferBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    void copyShareProfileUrl();
+  });
+
+  const transferHint = document.createElement('p');
+  transferHint.className = 'mn-transfer-hint';
+  transferHint.textContent =
+    'コピーしたURLを Safari / Chrome で開くと、登録済みリンクとプリセットが自動で復元されます。';
+
+  transferWrap.append(transferTitle, transferBtn, transferHint);
+  menuScrollEl.appendChild(transferWrap);
+
+  if (historyModalOpen) {
+    renderHistoryModalList();
+  }
 }
 
 /* ==========================================================================
@@ -1515,6 +2025,7 @@ function openOnboarding(): void {
     return;
   }
   onboardingOpen = true;
+  phoneEl.classList.add('onboarding-active');
   onboardSelectedKeys = [];
   onboardErrEl.textContent = '';
   onboardErrEl.classList.remove('on');
@@ -1593,6 +2104,7 @@ function completeOnboarding(): void {
 
   markOnboarded();
   onboardingOpen = false;
+  phoneEl.classList.remove('onboarding-active');
   onboardOverlayEl.classList.remove('on');
   playClickTick(1320);
 
@@ -1715,7 +2227,10 @@ function openEdit(ctx: EditContext): void {
   edPkgEl.classList.toggle('on', isPkg);
 
   if (isPkg) {
-    const tpl = entry?.kind === 'package' ? entry.template : undefined;
+    const tpl =
+      entry?.kind === 'package'
+        ? (entry.template ?? currentTemplates.find((t) => t.id === entry.id))
+        : undefined;
     currentEditTarget = { modeIndex: 1, templateId: tpl?.id };
     edPkgNameInput.value = tpl ? tpl.name : '';
     pkgSelectedIds = new Set(tpl ? tpl.itemIds : currentItems.map((i) => i.id));
@@ -1978,24 +2493,18 @@ function flyTick(dt: number): boolean | void {
 
 function onFlyLaunched(): void {
   vibratePattern([40, 25, 70]);
-  const session = matchedSession;
   void boundHandlers?.onConfirmSend?.();
-  if (session?.role === 'exchange' || session?.role === 'receiver') {
-    // 相互交換または空送信（受信待ち）は、未着なら受信待機へ移行
-    setTimeout(() => {
-      if (curStep === 'fly') {
-        transitionToStep('waitRecv');
-      }
-    }, 260);
-  } else {
-    // 片方向送信完了
-    showPhoneToast('連絡先を送信しました！', 2600);
-    setTimeout(() => {
-      if (curStep === 'fly') {
-        transitionToStep('home');
-      }
-    }, 650);
+  if (curStep !== 'fly') {
+    return;
   }
+  // 相手の「！」（または空の「！」完了通知）がまだ届いていない場合は、ホームへ戻らず受信待機を維持する
+  stepTimer = setTimeout(() => {
+    stepTimer = null;
+    if (curStep === 'fly' && !backendReceiveTriggered) {
+      pendingRecvReveal = false;
+      transitionToStep('waitRecv');
+    }
+  }, 220);
 }
 
 function wavePts(level: number, A: number, ph: number, k: number): string {
@@ -2027,6 +2536,24 @@ function startWater(): void {
   if (recvCardsTimer !== null) {
     clearTimeout(recvCardsTimer);
   }
+
+  // 相手が空の「！」（受信のみ）を送ってきた場合は液体をせり上げず、空の枠線「！」＋完了表示のみ行う
+  if (currentReceivedLinks.length === 0) {
+    [sRecvWl1, sRecvWl2, sRecvWl3, sRecvWc1, sRecvWc3].forEach((el) => el.setAttribute('d', ''));
+    sRecvBubEls.forEach((bubEl) => {
+      bubEl.setAttribute('cy', '900');
+      bubEl.setAttribute('r', '0');
+    });
+    sRecvRg.setAttribute('transform', `translate(${GX} ${FLOOR})`);
+    recvCardsTimer = setTimeout(() => {
+      recvCardsTimer = null;
+      if (curStep === 'recv') {
+        recvOverlayEl.classList.add('cards-in');
+      }
+    }, prefersReducedMotion() ? 0 : 180);
+    return;
+  }
+
   recvCardsTimer = setTimeout(() => {
     recvCardsTimer = null;
     if (curStep === 'recv') {
@@ -2089,6 +2616,112 @@ function waterTick(dt: number, now: number): boolean | void {
   sRecvRgw.setAttribute('opacity', drain.toFixed(2));
 }
 
+function applyFailVisual(): void {
+  // 棒部分は下端 (180, 459) を支点にコテッと傾く
+  sFailStem.setAttribute(
+    'transform',
+    `translate(${GX} ${GY + 79}) rotate(${failStemSp.x.toFixed(2)}) translate(0 -79)`,
+  );
+  // 頭の丸は重力落下・床バウンド・横転がり（つぶればね込み）
+  const sy = clamp(failDotSq.x, 0.65, 1.25);
+  const sx = 1 / Math.sqrt(sy);
+  sFailDot.setAttribute(
+    'transform',
+    `translate(${FAIL.x.toFixed(1)} ${FAIL.y.toFixed(1)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) rotate(${FAIL.ang.toFixed(1)})`,
+  );
+  // 床面の影は頭の丸の高さに応じて濃さ・サイズ変化
+  const prox = clamp(1 - (FLOOR - FAIL.y) / 360, 0, 1);
+  sFailShadow.setAttribute('cx', FAIL.x.toFixed(1));
+  sFailShadow.setAttribute('cy', String(FLOOR + 14));
+  sFailShadow.setAttribute('rx', (6 + 9 * prox).toFixed(1));
+  sFailShadow.setAttribute('opacity', (0.3 * prox).toFixed(3));
+}
+
+function startFailAnimation(): void {
+  vibratePattern([35, 35, 70]);
+  playClickTick(420);
+
+  FAIL.x = GX;
+  FAIL.y = GY - 65;
+  FAIL.vx = 98;
+  FAIL.vy = -105;
+  FAIL.ang = 0;
+  FAIL.om = 280;
+  FAIL.bounces = 0;
+  FAIL.rolling = false;
+  FAIL.t = 0;
+
+  if (prefersReducedMotion()) {
+    failStemSp.set(-12);
+    failDotSq.set(1);
+    FAIL.x = 296;
+    FAIL.y = FLOOR;
+    FAIL.ang = 240;
+    applyFailVisual();
+    return;
+  }
+
+  failStemSp.set(0);
+  failStemSp.go(-13, -130);
+  failDotSq.set(1);
+  applyFailVisual();
+  addTicker(failTick);
+}
+
+function failTick(dt: number): boolean | void {
+  if (curScreen !== 's-fail') {
+    return false;
+  }
+  FAIL.t += dt;
+
+  if (!FAIL.rolling) {
+    FAIL.vy += 1950 * dt;
+    FAIL.x += FAIL.vx * dt;
+    FAIL.y += FAIL.vy * dt;
+    FAIL.ang += FAIL.om * dt;
+
+    if (FAIL.y >= FLOOR && FAIL.vy > 0) {
+      FAIL.y = FLOOR;
+      if (FAIL.vy > 85) {
+        FAIL.bounces += 1;
+        FAIL.vy = -FAIL.vy * 0.43;
+        FAIL.vx = Math.max(FAIL.vx * 0.92, 68);
+        FAIL.om = (FAIL.vx / 14) * (180 / Math.PI);
+        failDotSq.x = 0.72;
+        failDotSq.go(1);
+        if (FAIL.bounces <= 2) {
+          playClickTick(Math.max(220, 360 - FAIL.bounces * 55));
+        }
+      } else {
+        FAIL.vy = 0;
+        FAIL.rolling = true;
+      }
+    }
+  } else {
+    // 床面をコロコロ横へ転がりながら減速停止
+    FAIL.vx *= Math.exp(-dt * 1.45);
+    FAIL.x += FAIL.vx * dt;
+    FAIL.om = (FAIL.vx / 14) * (180 / Math.PI);
+    FAIL.ang += FAIL.om * dt;
+  }
+
+  // 右端に到達したら軽く跳ね返って画面内に収める
+  if (FAIL.x > 332) {
+    FAIL.x = 332;
+    FAIL.vx = -Math.abs(FAIL.vx) * 0.35;
+  } else if (FAIL.x < 28) {
+    FAIL.x = 28;
+    FAIL.vx = Math.abs(FAIL.vx) * 0.35;
+  }
+
+  applyFailVisual();
+
+  if (FAIL.rolling && Math.abs(FAIL.vx) < 2 && !failStemSp.on && !failDotSq.on) {
+    FAIL.vx = 0;
+    return false;
+  }
+}
+
 function enterSvgScreen(id: ScreenId): void {
   const screenEl = svgEl.querySelector(`#${id}`);
   if (screenEl) {
@@ -2100,8 +2733,7 @@ function enterSvgScreen(id: ScreenId): void {
     });
   }
   if (id === 's-fail') {
-    fsx.set(0);
-    fsx.timer = setTimeout(() => fsx.go(0, -700), 140);
+    startFailAnimation();
   }
   if (id === 's-recv') {
     startWater();
@@ -2123,13 +2755,13 @@ function updateWaitOverlay(): void {
     return;
   }
   if (curStep === 'link') {
-    waitTopHintEl.textContent = '「！」を相手と同時にタップ';
+    waitTopHintEl.textContent = '「！」を同時にタップ';
   } else if (curStep === 'waitSend') {
-    waitTopHintEl.textContent = '相手を探しています…（もう一度タップで再照合）';
+    waitTopHintEl.textContent = '相手を探しています…';
   } else {
     waitTopHintEl.textContent = matchedSession
       ? '相手の送信を待っています…'
-      : '「！」を相手と同時にタップ';
+      : '「！」を同時にタップ';
   }
 }
 
@@ -2179,10 +2811,17 @@ function populateConfirmOverlay(): void {
 
 function populateRecvOverlay(): void {
   recvListEl.innerHTML = '';
+  if (currentReceivedLinks.length === 0) {
+    recvTitleEl.textContent = '送信が完了しました';
+    recvSubEl.textContent = '相手は受信のみ（空の「！」）でした';
+    return;
+  }
+  recvTitleEl.textContent = '連絡先を受け取りました';
+  recvSubEl.textContent = 'リンクをタップして確認後に開く ・ 液面をなぞると揺れます';
   currentReceivedLinks.forEach((link, idx) => {
     const card = document.createElement('div');
     card.className = 'recv-card';
-    const hue = hueForOrderIndex(idx);
+    const hue = resolveHueForSafeLink(link, idx);
 
     const dot = document.createElement('div');
     dot.className = 'recv-card-dot';
@@ -2229,7 +2868,7 @@ const STEP_TO_SCREEN: Record<FlowStepName, ScreenId> = {
   edit: 's-edit',
 };
 
-function applyScreenVisibility(scr: ScreenId): void {
+function applyScreenVisibility(scr: ScreenId, instant = false): void {
   curScreen = scr;
   const allIds: ScreenId[] = [
     's-ring',
@@ -2241,6 +2880,18 @@ function applyScreenVisibility(scr: ScreenId): void {
     's-fly',
     's-edit',
   ];
+  const instantEls: Element[] = [];
+  if (instant) {
+    for (const id of allIds) {
+      const el = svgEl.querySelector(`#${id}`);
+      if (el) {
+        el.classList.add('instant');
+        instantEls.push(el);
+      }
+    }
+    homeEl.classList.add('instant');
+    instantEls.push(homeEl);
+  }
   for (const id of allIds) {
     svgEl.querySelector(`#${id}`)?.classList.toggle('on', id === scr);
   }
@@ -2249,7 +2900,20 @@ function applyScreenVisibility(scr: ScreenId): void {
   confirmOverlayEl.classList.toggle('on', scr === 's-confirm');
   flyOverlayEl.classList.toggle('on', scr === 's-fly');
   recvOverlayEl.classList.toggle('on', scr === 's-recv');
+  failOverlayEl.classList.toggle('on', scr === 's-fail');
   updateWaitOverlay();
+
+  if (instant) {
+    // レイアウトを同期確定させてチカつき（クロスフェードによる背景透け）を完全防止
+    void svgEl.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        for (const el of instantEls) {
+          el.classList.remove('instant');
+        }
+      });
+    });
+  }
 }
 
 function transitionToStep(next: FlowStepName, failText?: string): void {
@@ -2259,8 +2923,17 @@ function transitionToStep(next: FlowStepName, failText?: string): void {
   }
   const prev = curStep;
 
-  // Smooth rotational settle from spinning wait -> ok / fail / recv
-  if (curScreen === 's-wait' && W.mode === 'spin' && (next === 'ok' || next === 'fail' || next === 'recv')) {
+  // 失敗時は回転減速（直立戻り）を待たず即座に赤色・失敗演出へ切り替える
+  if (next === 'fail') {
+    angSp.on = false;
+    settleCb = null;
+    busy = false;
+    finishStep(next, prev, failText);
+    return;
+  }
+
+  // Smooth rotational settle from spinning wait -> ok / recv
+  if (curScreen === 's-wait' && W.mode === 'spin' && (next === 'ok' || next === 'recv')) {
     if (busy) {
       return;
     }
@@ -2278,6 +2951,8 @@ function transitionToStep(next: FlowStepName, failText?: string): void {
 function finishStep(next: FlowStepName, prev: FlowStepName, failText?: string): void {
   curStep = next;
   const scr = STEP_TO_SCREEN[next];
+  const instantPullToWait = next === 'link' && (prev === 'home' || prev === 'pull');
+  const instantFail = next === 'fail';
 
   if (next === 'home') {
     pendingRecvReveal = false;
@@ -2309,21 +2984,37 @@ function finishStep(next: FlowStepName, prev: FlowStepName, failText?: string): 
       updSel(true);
     }
   } else if (next === 'link') {
+    if (instantPullToWait) {
+      // #pbar / #pdot の座標を SVG #wg (180, 380) と完全一致させてから #s-wait を即時表示
+      pullP.set(PMAX);
+      dotS.set(1);
+      cmp.set(1);
+      drawPull();
+      enterLinkMode();
+      applyScreenVisibility(scr, true);
+      endPullVisual();
+      return;
+    }
     endPullVisual();
     enterLinkMode();
   } else if (next === 'waitSend') {
     enterWaitMode(prev === 'link' ? 'pull' : 'other', true, false);
   } else if (next === 'waitRecv') {
-    enterWaitMode(prev === 'home' ? 'home' : 'other', false, true);
+    // 相手の実データ（または空の「！」）が到着済みなら落下演出、未着なら相手の送信を待機するスピン表示
+    if (pendingRecvReveal) {
+      enterWaitMode(prev === 'home' ? 'home' : 'other', false, true);
+    } else {
+      enterWaitMode('other', true, false);
+    }
   } else if (next === 'confirm') {
     populateConfirmOverlay();
   } else if (next === 'recv') {
     populateRecvOverlay();
   } else if (next === 'fail') {
-    sFailText.textContent = failText ?? '検出失敗';
+    failTextEl.textContent = failText ?? '検出失敗';
   }
 
-  applyScreenVisibility(scr);
+  applyScreenVisibility(scr, instantFail);
   if (scr !== 's-ring' && scr !== 's-wait') {
     enterSvgScreen(scr);
   }
@@ -2341,6 +3032,10 @@ function triggerSendOrReceiveFromPull(entry: DialItemEntry): void {
   if (!boundHandlers) {
     return;
   }
+  if (lockedSendColors === null) {
+    lockSendColors(entry);
+  }
+  backendReceiveTriggered = false;
   const isReceiveOnly = entry.kind === 'plus' || entry.itemIds.length === 0;
   activeTransfer = {
     title: entry.title,
@@ -2361,6 +3056,7 @@ function triggerSendOrReceiveFromPull(entry: DialItemEntry): void {
 
 function commitPull(v: number): void {
   const entry = currentEntry();
+  lockSendColors(entry);
   dep.go(0);
   const enter = () => {
     triggerSendOrReceiveFromPull(entry);
@@ -2403,18 +3099,12 @@ function mountUi(): void {
     return;
   }
 
-  const ggl =
-    '<rect x="-14" y="-79" width="28" height="116" rx="6" fill="url(#gg)"/>' +
-    '<circle cx="0" cy="65" r="14" style="fill:var(--selc)"/>';
+  const recvGlyph = glyphMarkup('alert', 'f-sel');
 
   let bubsMarkup = '';
   for (let bb = 0; bb < 10; bb += 1) {
     bubsMarkup += '<circle fill="none" stroke="#fff" stroke-width="2" opacity=".75" r="0" cx="0" cy="900"/>';
   }
-  let failLines = '';
-  [220, 180, 130].forEach((w, k) => {
-    failLines += `<rect class="f-ol e" data-e="rise" data-d="${380 + k * 90}" x="${(360 - w) / 2}" y="${640 + k * 24}" width="${w}" height="8" rx="4"/>`;
-  });
 
   root.innerHTML = `
     <div class="phone" id="phone" aria-label="β-test">
@@ -2430,20 +3120,20 @@ function mountUi(): void {
               <stop offset="1" style="stop-color:var(--sel-b)"/>
             </linearGradient>
             <linearGradient id="gg" gradientUnits="userSpaceOnUse" x1="0" y1="-79" x2="0" y2="37">
-              <stop offset="0" stop-color="#f60a0a"/>
-              <stop offset=".25" stop-color="#f60a0a"/>
-              <stop offset=".45" stop-color="#5a30c4"/>
-              <stop offset=".62" stop-color="#2438d6"/>
-              <stop offset="1" stop-color="#dde6f4"/>
+              <stop offset="0" style="stop-color:var(--sel-a)"/>
+              <stop offset=".25" style="stop-color:var(--sel-a)"/>
+              <stop offset=".5" style="stop-color:var(--sel-a)"/>
+              <stop offset=".75" style="stop-color:var(--sel-b)"/>
+              <stop offset="1" style="stop-color:var(--sel-b)"/>
             </linearGradient>
             <linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="800">
-              <stop offset="0" stop-color="#e2effb"/>
-              <stop offset=".18" stop-color="#9ccfee"/>
-              <stop offset=".4" stop-color="#3b55e0"/>
-              <stop offset=".55" stop-color="#2438d6"/>
-              <stop offset=".7" stop-color="#6a2fbc"/>
-              <stop offset=".85" stop-color="#e8141f"/>
-              <stop offset="1" stop-color="#f60a0a"/>
+              <stop offset="0" style="stop-color:var(--sel-a)"/>
+              <stop offset=".18" style="stop-color:var(--sel-a)"/>
+              <stop offset=".4" style="stop-color:var(--sel-a)"/>
+              <stop offset=".55" style="stop-color:var(--sel-a)"/>
+              <stop offset=".72" style="stop-color:var(--sel-b)"/>
+              <stop offset=".86" style="stop-color:var(--sel-b)"/>
+              <stop offset="1" style="stop-color:var(--sel-b)"/>
             </linearGradient>
           </defs>
           <rect class="f-bg" width="360" height="800"/>
@@ -2464,7 +3154,7 @@ function mountUi(): void {
               <circle id="lkr" class="s-sel" fill="none" stroke-width="2" cx="180" cy="380" r="104" opacity="0"/>
             </g>
             <g id="wg">${glyphMarkup('alert', 'f-sel')}</g>
-            <g id="wgr" style="display:none">${ggl}</g>
+            <g id="wgr" style="display:none">${recvGlyph}</g>
           </g>
           <g class="scr" id="s-ok">
             <circle class="f-okc e" data-e="pop" cx="180" cy="380" r="120"/>
@@ -2472,9 +3162,14 @@ function mountUi(): void {
           </g>
           <g class="scr" id="s-fail">
             <circle class="f-erc e" data-e="pop" cx="180" cy="380" r="120"/>
-            <g id="fg">${glyphMarkup('alert', 'f-er')}</g>
-            <text id="fail-text" class="t f-er e" data-e="rise" data-d="300" x="180" y="590" font-size="22">検出失敗</text>
-            ${failLines}
+            <ellipse id="fail-shadow" cx="180" cy="726" rx="14" ry="4" class="f-er" opacity="0"/>
+            <g id="fail-stem" transform="translate(180 380)">
+              <rect class="f-er" x="-14" y="-37" width="28" height="116" rx="6"/>
+            </g>
+            <g id="fail-dot" transform="translate(180 315)">
+              <circle class="f-er" cx="0" cy="0" r="14"/>
+              <circle cx="-4.5" cy="-4.5" r="3.5" class="f-bg" opacity="0.55"/>
+            </g>
           </g>
           <g class="scr" id="s-confirm">
             <circle class="f-selc e" data-e="pop" cx="180" cy="180" r="80"/>
@@ -2496,7 +3191,7 @@ function mountUi(): void {
             </g>
           </g>
           <g class="scr" id="s-recv">
-            <g id="rg">${ggl}</g>
+            <g id="rg">${recvGlyph}</g>
             <g id="water">
               <path id="wl1" fill="url(#lg)" fill-opacity=".5"/>
               <path id="wl2" fill="url(#lg)" fill-opacity=".78"/>
@@ -2523,9 +3218,9 @@ function mountUi(): void {
         </svg>
 
         <div id="home" class="on">
-          <div class="page-dots" id="page-dots">
-            <span class="dot" data-page="0" title="単一リンク"></span>
-            <span class="dot active" data-page="1" title="パッケージ"></span>
+          <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="表示モード切替">
+            <button class="mode-tab" data-page="0" type="button" role="tab">単一リンク</button>
+            <button class="mode-tab active" data-page="1" type="button" role="tab">パッケージ</button>
           </div>
           <div id="info">
             <div id="inf-t"></div>
@@ -2547,11 +3242,17 @@ function mountUi(): void {
               <div class="mn-av">!</div>
               <div>
                 <div class="mn-nm">β-test</div>
-                <div class="mn-id">履歴・アプリ情報</div>
+                <div class="mn-id">受信履歴・データ引き継ぎ</div>
               </div>
               <button class="mn-theme-btn" id="mn-theme-btn" type="button">テーマ: 自動</button>
             </div>
             <div class="mn-scroll" id="mn-scroll"></div>
+          </div>
+          <div id="menu-close-dome" role="button" tabindex="0" aria-label="履歴シートを閉じる">
+            <svg class="mcd-chev" viewBox="0 0 24 14" aria-hidden="true">
+              <path d="M4 3 L12 11 L20 3"/>
+            </svg>
+            <span class="mcd-label">閉じる</span>
           </div>
         </div>
 
@@ -2614,15 +3315,15 @@ function mountUi(): void {
 
         <div class="svg-overlay" id="fly-overlay">
           <div class="fly-top-group">
-            <div class="wait-top-hint">下の「i」を上へ勢いよくはじいて送信</div>
+            <div class="wait-top-hint">「i」を上へはじいて送信</div>
             <button class="pill-action ghost" id="fly-cancel-btn" type="button">キャンセル</button>
           </div>
         </div>
 
         <div class="svg-overlay" id="recv-overlay">
           <div class="recv-header">
-            <div class="recv-title">連絡先を受け取りました</div>
-            <div class="recv-sub">リンクをタップして確認後に開く ・ 液面をなぞると揺れます</div>
+            <div class="recv-title" id="recv-title">連絡先を受け取りました</div>
+            <div class="recv-sub" id="recv-sub">リンクをタップして確認後に開く ・ 液面をなぞると揺れます</div>
           </div>
           <div class="recv-list" id="recv-list"></div>
           <div class="recv-footer">
@@ -2630,9 +3331,13 @@ function mountUi(): void {
           </div>
         </div>
 
+        <div class="svg-overlay" id="fail-overlay">
+          <div class="fail-text" id="fail-text">検出失敗</div>
+          <div class="fail-sub">画面をタップして戻る</div>
+        </div>
+
         <div id="onboard-overlay" role="dialog" aria-modal="true" aria-labelledby="onb-title">
           <div class="onb-header">
-            <div class="onb-kicker">BUMP SHARE</div>
             <h2 class="onb-title" id="onb-title">よく使うSNSを選ぼう</h2>
             <p class="onb-desc">2つ以上選ぶと、まとめて交換できる初期パッケージ「マイSNS」を自動で作成します。URLやIDは後からいつでも編集できます。</p>
           </div>
@@ -2642,6 +3347,25 @@ function mountUi(): void {
             <div class="onb-err" id="onb-err"></div>
             <button class="onb-start-btn" id="onb-start-btn" type="button" disabled aria-disabled="true">はじめる（パッケージを作成）</button>
           </div>
+        </div>
+
+        <div id="history-modal" role="dialog" aria-modal="true" aria-labelledby="hm-title">
+          <div class="hm-panel">
+            <div class="hm-head">
+              <h3 class="hm-title" id="hm-title">受信履歴</h3>
+              <button class="hm-close" id="hm-close" type="button" aria-label="閉じる">×</button>
+            </div>
+            <div class="hm-search-wrap">
+              <input class="hm-search" id="hm-search" type="search" placeholder="ラベル・ドメイン・URLで検索..." autocomplete="off"/>
+              <div class="hm-meta" id="hm-meta"></div>
+            </div>
+            <div class="hm-scroll" id="hm-list"></div>
+          </div>
+        </div>
+
+        <div id="iab-banner" role="status">
+          <span class="iab-text">標準ブラウザ（Safari/Chrome）で開くとデータが引き継がれます</span>
+          <button class="iab-close" id="iab-close" type="button" aria-label="閉じる">×</button>
         </div>
 
         <div id="phone-toast"></div>
@@ -2658,7 +3382,7 @@ function mountUi(): void {
   dialWheelEl = getById<HTMLDivElement>(root, 'dial-wheel');
   bottomCircleEl = getById<HTMLDivElement>(root, 'bottom-circle');
   zoneEl = getById<HTMLDivElement>(root, 'bottom-swipe-zone');
-  pageDotEls = Array.from(root.querySelectorAll<HTMLElement>('.dot'));
+  pageDotEls = Array.from(root.querySelectorAll<HTMLElement>('.mode-tab'));
   infoEl = getById<HTMLDivElement>(root, 'info');
   infTitleEl = getById<HTMLDivElement>(root, 'inf-t');
   infSubEl = getById<HTMLDivElement>(root, 'inf-sub');
@@ -2668,6 +3392,7 @@ function mountUi(): void {
   menuScrimEl = getById<HTMLDivElement>(root, 'menu-scrim');
   menuSheetEl = getById<HTMLDivElement>(root, 'menu-sheet');
   menuScrollEl = getById<HTMLDivElement>(root, 'mn-scroll');
+  menuCloseDomeEl = getById<HTMLDivElement>(root, 'menu-close-dome');
   themeBtnEl = getById<HTMLButtonElement>(root, 'mn-theme-btn');
 
   editEl = getById<HTMLDivElement>(root, 'edit');
@@ -2691,12 +3416,22 @@ function mountUi(): void {
   cfCardEl = getById<HTMLDivElement>(root, 'cf-card');
   flyOverlayEl = getById<HTMLDivElement>(root, 'fly-overlay');
   recvOverlayEl = getById<HTMLDivElement>(root, 'recv-overlay');
+  recvTitleEl = getById<HTMLDivElement>(root, 'recv-title');
+  recvSubEl = getById<HTMLDivElement>(root, 'recv-sub');
   recvListEl = getById<HTMLDivElement>(root, 'recv-list');
+  failOverlayEl = getById<HTMLDivElement>(root, 'fail-overlay');
+  failTextEl = getById<HTMLDivElement>(root, 'fail-text');
   onboardOverlayEl = getById<HTMLDivElement>(root, 'onboard-overlay');
   onboardGridEl = getById<HTMLDivElement>(root, 'onb-grid');
   onboardStatusEl = getById<HTMLDivElement>(root, 'onb-status');
   onboardErrEl = getById<HTMLDivElement>(root, 'onb-err');
   onboardStartBtn = getById<HTMLButtonElement>(root, 'onb-start-btn');
+  historyModalEl = getById<HTMLDivElement>(root, 'history-modal');
+  historyModalTitleEl = getById<HTMLHeadingElement>(root, 'hm-title');
+  historySearchInput = getById<HTMLInputElement>(root, 'hm-search');
+  historyModalMetaEl = getById<HTMLDivElement>(root, 'hm-meta');
+  historyModalListEl = getById<HTMLDivElement>(root, 'hm-list');
+  iabBannerEl = getById<HTMLDivElement>(root, 'iab-banner');
   phoneToastEl = getById<HTMLDivElement>(root, 'phone-toast');
 
   sWaitWg = getById<SVGGElement>(svgEl, 'wg');
@@ -2709,8 +3444,9 @@ function mountUi(): void {
   sFlyFh = getById<SVGGElement>(svgEl, 'fh');
   sFlyFt1 = getById<SVGRectElement>(svgEl, 'ft1');
   sFlyFt2 = getById<SVGRectElement>(svgEl, 'ft2');
-  sFailFg = getById<SVGGElement>(svgEl, 'fg');
-  sFailText = getById<SVGTextElement>(svgEl, 'fail-text');
+  sFailStem = getById<SVGGElement>(svgEl, 'fail-stem');
+  sFailDot = getById<SVGGElement>(svgEl, 'fail-dot');
+  sFailShadow = getById<SVGEllipseElement>(svgEl, 'fail-shadow');
   sConfirmTitle = getById<SVGTextElement>(svgEl, 'cf-title');
   sConfirmEmoji = getById<SVGTextElement>(svgEl, 'cf-emoji');
   sConfirmCode = getById<SVGTextElement>(svgEl, 'cf-code');
@@ -2769,15 +3505,8 @@ function mountUi(): void {
     },
     0.1,
   );
-  fsx = new Sp(
-    0,
-    520,
-    9,
-    (x) => {
-      sFailFg.setAttribute('transform', `translate(${(GX + x).toFixed(2)} ${GY})`);
-    },
-    0.05,
-  );
+  failStemSp = new Sp(0, 210, 9, () => applyFailVisual(), 0.05);
+  failDotSq = new Sp(1, 420, 14, () => applyFailVisual(), 0.004);
   yesP = new Sp(1, 420, 24, (x) => {
     sConfirmYes.style.transform = `scale(${x.toFixed(3)})`;
   });
@@ -3077,20 +3806,26 @@ function mountUi(): void {
   const sh = { on: false, y0: 0, moved: false, t: [] as Array<{ t: number; y: number }> };
   menuSheetEl.addEventListener('pointerdown', (e) => {
     const targetEl = e.target instanceof Element ? e.target : null;
-    if (targetEl?.closest('.mn-scroll') && menuScrollEl.scrollTop > 0) {
+    if (targetEl?.closest('button, a, input, .mn-row, .mn-preset-head, .mn-sub-row')) {
       return;
     }
-    if (targetEl?.closest('button, .mn-row')) {
+    // リスト内がスクロール可能な位置にあるときはネイティブの縦スクロールを優先し、ドラッグ閉じを奪わない
+    if (
+      targetEl?.closest('.mn-scroll') &&
+      (menuScrollEl.scrollTop > 0 || menuScrollEl.scrollHeight > menuScrollEl.clientHeight)
+    ) {
       return;
     }
     sh.on = true;
     sh.y0 = e.clientY;
     sh.t = [];
     sh.moved = false;
-    try {
-      menuSheetEl.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
+    if (!targetEl?.closest('.mn-scroll')) {
+      try {
+        menuSheetEl.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
     }
   });
   menuSheetEl.addEventListener('pointermove', (e) => {
@@ -3098,6 +3833,9 @@ function mountUi(): void {
       return;
     }
     const d = (e.clientY - sh.y0) / HS;
+    if (d <= 0 && !sh.moved) {
+      return;
+    }
     if (Math.abs(d) > 6) {
       sh.moved = true;
     }
@@ -3127,6 +3865,140 @@ function mountUi(): void {
   };
   menuSheetEl.addEventListener('pointerup', handleSheetUp);
   menuSheetEl.addEventListener('pointercancel', handleSheetUp);
+
+  // Inverted black close dome (Tap or swipe down to close history sheet)
+  let cdDrag = false;
+  let cdStartX = 0;
+  let cdStartY = 0;
+  let cdDeltaX = 0;
+  let cdDeltaY = 0;
+  let cdMoved = false;
+  let cdSamples: Array<{ t: number; y: number }> = [];
+
+  menuCloseDomeEl.addEventListener('pointerdown', (e) => {
+    if (!menuOpen) {
+      return;
+    }
+    e.stopPropagation();
+    cdDrag = true;
+    cdMoved = false;
+    cdStartX = e.clientX;
+    cdStartY = e.clientY;
+    cdDeltaX = 0;
+    cdDeltaY = 0;
+    cdSamples = [];
+    try {
+      menuCloseDomeEl.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  });
+
+  menuCloseDomeEl.addEventListener('pointermove', (e) => {
+    if (!cdDrag) {
+      return;
+    }
+    cdDeltaX = (e.clientX - cdStartX) / HS;
+    cdDeltaY = (e.clientY - cdStartY) / HS;
+    if (cdDeltaY > 6) {
+      cdMoved = true;
+    }
+    if (cdMoved) {
+      cdSamples.push({ t: performance.now(), y: cdDeltaY });
+      if (cdSamples.length > 6) {
+        cdSamples.shift();
+      }
+      menuSp.on = false;
+      menuSp.x = clamp(1 - Math.max(0, cdDeltaY) / (MH * 0.72), 0, 1);
+      menuSp.v = 0;
+      drawMenu();
+    }
+  });
+
+  const handleCloseDomeEnd = (e: PointerEvent, cancel: boolean) => {
+    if (!cdDrag) {
+      return;
+    }
+    cdDrag = false;
+    try {
+      menuCloseDomeEl.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (cdMoved) {
+      let v = 0;
+      if (cdSamples.length > 1) {
+        const a = cdSamples[0]!;
+        const b = cdSamples[cdSamples.length - 1]!;
+        v = (b.y - a.y) / Math.max(0.001, (b.t - a.t) / 1000) / MH;
+      }
+      const shouldStayOpen = !cancel && menuSp.x > 0.78 && v < 0.8;
+      if (!shouldStayOpen) {
+        playClickTick(780);
+      }
+      setMenu(shouldStayOpen, -v);
+      return;
+    }
+    if (!cancel && Math.abs(cdDeltaX) < 14 && Math.abs(cdDeltaY) < 14) {
+      playClickTick(780);
+      setMenu(false);
+    }
+  };
+
+  menuCloseDomeEl.addEventListener('pointerup', (e) => handleCloseDomeEnd(e, false));
+  menuCloseDomeEl.addEventListener('pointercancel', (e) => handleCloseDomeEnd(e, true));
+  menuCloseDomeEl.addEventListener('keydown', (e) => {
+    if (menuOpen && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      playClickTick(780);
+      setMenu(false);
+    }
+  });
+
+  // Full history popup modal controls
+  getById<HTMLButtonElement>(root, 'hm-close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeHistoryModal();
+  });
+  historyModalEl.addEventListener('click', (e) => {
+    if (e.target === historyModalEl) {
+      closeHistoryModal();
+    }
+  });
+  historySearchInput.addEventListener('input', () => {
+    renderHistoryModalList();
+  });
+
+  // In-app browser notice banner
+  getById<HTMLButtonElement>(root, 'iab-close').addEventListener('click', (e) => {
+    e.stopPropagation();
+    iabBannerEl.classList.remove('on');
+    phoneEl.classList.remove('has-iab-banner');
+  });
+  if (isInAppBrowser()) {
+    iabBannerEl.classList.add('on');
+    phoneEl.classList.add('has-iab-banner');
+  }
+
+  // iOS Safari でのピンチズーム・ジェスチャー拡大を完全防止（1本指の縦スクロールは妨げない）
+  if (!zoomGuardsBound) {
+    zoomGuardsBound = true;
+    const preventGesture = (ev: Event) => {
+      ev.preventDefault();
+    };
+    document.addEventListener('gesturestart', preventGesture, { passive: false });
+    document.addEventListener('gesturechange', preventGesture, { passive: false });
+    document.addEventListener('gestureend', preventGesture, { passive: false });
+    document.addEventListener(
+      'touchmove',
+      (ev: TouchEvent) => {
+        if (ev.touches.length >= 2) {
+          ev.preventDefault();
+        }
+      },
+      { passive: false },
+    );
+  }
 
   themeBtnEl.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3184,6 +4056,7 @@ function mountUi(): void {
     }
     const targetId = currentEditTarget?.itemId;
     closeEditorAfterSave = true;
+    pendingEditorToast = '保存しました';
     boundHandlers.onSaveItem({
       ...(targetId ? { id: targetId } : {}),
       type,
@@ -3193,12 +4066,15 @@ function mountUi(): void {
     });
   });
 
-  edCardDelBtn.addEventListener('click', () => {
+  edCardDelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     const id = currentEditTarget?.itemId;
     if (!boundHandlers || !id) {
       return;
     }
+    playClickTick(720);
     closeEditorAfterSave = true;
+    pendingEditorToast = 'リンクを削除しました';
     boundHandlers.onDeleteItem(id);
   });
 
@@ -3218,6 +4094,7 @@ function mountUi(): void {
     }
     const tplId = currentEditTarget?.templateId ?? `preset-${Date.now()}`;
     closeEditorAfterSave = true;
+    pendingEditorToast = '保存しました';
     boundHandlers.onSaveTemplate({
       id: tplId,
       name,
@@ -3225,13 +4102,16 @@ function mountUi(): void {
     });
   });
 
-  edPkgDelBtn.addEventListener('click', () => {
-    const id = currentEditTarget?.templateId;
-    if (!boundHandlers || !id) {
+  edPkgDelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const editingTemplateId = currentEditTarget?.templateId;
+    if (!boundHandlers || !editingTemplateId) {
       return;
     }
+    playClickTick(720);
     closeEditorAfterSave = true;
-    boundHandlers.onDeleteTemplate(id);
+    pendingEditorToast = 'パッケージを削除しました';
+    boundHandlers.onDeleteTemplate(editingTemplateId);
   });
 
   getById<HTMLButtonElement>(root, 'ed-add').addEventListener('click', () => {
@@ -3307,7 +4187,7 @@ function mountUi(): void {
       return;
     }
     const targetEl = e.target instanceof Element ? e.target : null;
-    if (targetEl?.closest('button, .recv-card, .cf-card')) {
+    if (targetEl?.closest('button, .recv-card, .cf-card, #iab-banner, #history-modal')) {
       return;
     }
     const p = toSvgPoint(e);
@@ -3397,18 +4277,12 @@ function mountUi(): void {
     if (step === 'confirm') {
       if (inRect(p, 32, 360, 140, 50)) {
         playClickTick(1300);
-        const fromDomeReceive = activeTransfer?.origin === 'dome';
         setTimeout(() => {
           if (curStep !== 'confirm') {
             return;
           }
-          if (fromDomeReceive) {
-            transitionToStep('waitRecv');
-            void boundHandlers?.onConfirmSend?.();
-          } else {
-            // 通常カード・＋カード（空送信）ともに「i」を上へはじく発射画面（fly）へ進む
-            transitionToStep('fly');
-          }
+          // 通常カード・＋カード（空送信）ともに「i」を上へはじく発射画面（fly）へ進む
+          transitionToStep('fly');
         }, 200);
       } else if (inRect(p, 188, 360, 140, 50)) {
         playClickTick(700);
@@ -3483,6 +4357,11 @@ function mountUi(): void {
   rebuildModesData(false);
   renderHistoryMenu();
   resetHome(false);
+  if (pendingRestoredToast) {
+    const msg = pendingRestoredToast;
+    pendingRestoredToast = null;
+    showPhoneToast(msg, 3600);
+  }
   if (!isOnboarded()) {
     openOnboarding();
   }
@@ -3543,8 +4422,11 @@ export function showWaitingReceive(): void {
   if (!mounted) {
     return;
   }
-  // ＋カード上引き（空送信）から来た場合は link/waitSend のまま維持する
-  if (activeTransfer?.origin === 'pull' && (curStep === 'link' || curStep === 'waitSend')) {
+  // ＋カード上引き（空送信）や送信フロー中は勝手に waitRecv（落下演出）へ遷移させない
+  if (
+    activeTransfer?.origin === 'pull' &&
+    (curStep === 'link' || curStep === 'waitSend' || curStep === 'ok' || curStep === 'confirm' || curStep === 'fly')
+  ) {
     updateWaitOverlay();
     return;
   }
@@ -3578,7 +4460,9 @@ export function showEditor(items: ContactItem[], templates: Template[]): void {
   rebuildModesData(true);
   if (closeEditorAfterSave) {
     closeEditorAfterSave = false;
-    showPhoneToast('保存しました', 2000);
+    const toastMsg = pendingEditorToast ?? '保存しました';
+    pendingEditorToast = null;
+    showPhoneToast(toastMsg, 2200);
     transitionToStep('home');
     return;
   }
@@ -3597,36 +4481,51 @@ export function playSendAnimation(): void {
 }
 
 export function playReceiveAnimation(): void {
+  backendReceiveTriggered = true;
   vibratePattern([45, 30, 80]);
 }
 
 export function showReceivedLinks(links: SafeLink[]): void {
+  backendReceiveTriggered = true;
   currentReceivedLinks = links.map((l) => ({ ...l }));
   mountUi();
   if (!mounted) {
     return;
   }
+  if (historyModalOpen) {
+    closeHistoryModal();
+  }
+  if (menuOpen) {
+    setMenu(false, undefined, false);
+  }
   if (deferredHueTimer !== null) {
     clearTimeout(deferredHueTimer);
     deferredHueTimer = null;
   }
-  // 相手から届いたカードの色を液体(#lg)と落下「！」(#gg)へ反映する
-  phoneEl.removeAttribute('data-empty');
-  const firstHue = hueForOrderIndex(0);
-  const secondHue = links.length > 1 ? hueForOrderIndex(1) : firstHue;
-  setHue(firstHue);
-  phoneEl.style.setProperty('--sel-a', `hsl(${firstHue} 72% var(--ringL))`);
-  phoneEl.style.setProperty(
-    '--sel-b',
-    links.length > 1 ? `hsl(${secondHue} 72% var(--ringL))` : `hsl(${firstHue} 72% var(--ringL))`,
-  );
+
+  // 相手から届いたカードの色（または空の「！」枠線）を落下「！」(#wgr)・底面「！」(#rg)・液体(#lg)へ統一反映
+  if (links.length === 0) {
+    phoneEl.setAttribute('data-empty', '');
+    phoneEl.style.removeProperty('--sel');
+    phoneEl.style.setProperty('--sel-a', 'var(--sel)');
+    phoneEl.style.setProperty('--sel-b', 'var(--sel)');
+    setHue(EMPTY_HUE, EMPTY_HUE);
+  } else {
+    phoneEl.removeAttribute('data-empty');
+    const [firstHue, secondHue] = resolveReceivedHues(links);
+    const sat = links.length > 1 ? 72 : 70;
+    setHue(firstHue, secondHue);
+    phoneEl.style.setProperty('--sel', `hsl(${firstHue} 70% var(--ringL))`);
+    phoneEl.style.setProperty('--sel-a', `hsl(${firstHue} ${sat}% var(--ringL))`);
+    phoneEl.style.setProperty('--sel-b', `hsl(${secondHue} ${sat}% var(--ringL))`);
+  }
 
   if (prefersReducedMotion()) {
     pendingRecvReveal = false;
     transitionToStep('recv');
     return;
   }
-  // 送られたカード色の「！」が上から落ちてバウンド着地 → 液体がせり上がり「！」が空になる演出を連続再生
+  // 相手カード色の「！」（または空の枠線「！」）が上から落ちてバウンド着地 → 受信画面へ連続再生
   pendingRecvReveal = true;
   transitionToStep('waitRecv');
 }

@@ -41,10 +41,15 @@ export interface AppController extends UiHandlers {
   handleReceive: (raw: unknown) => void;
 }
 
+const CARD_HUE_PALETTE = [215, 150, 35, 330] as const;
+
 /**
  * 重複する連絡先項目を除いて送信用の `SharePayload` を生成する。
  */
-export function buildPayload(items: ContactItem[]): SharePayload {
+export function buildPayload(
+  items: ContactItem[],
+  hueById?: ReadonlyMap<string, number>,
+): SharePayload {
   const seen = new Set<string>();
   const uniqueItems: SharePayload['items'] = [];
 
@@ -54,10 +59,12 @@ export function buildPayload(items: ContactItem[]): SharePayload {
       continue;
     }
     seen.add(key);
+    const hue = hueById?.get(item.id);
     uniqueItems.push({
       type: item.type,
       label: item.label,
       value: item.value,
+      ...(hue !== undefined ? { hue } : {}),
     });
   }
 
@@ -150,8 +157,14 @@ export function createApp(deps: AppDependencies): AppController {
       return;
     }
 
+    const allStoredItems = store.listItems();
+    const hueById = new Map<string, number>();
+    allStoredItems.forEach((item, idx) => {
+      hueById.set(item.id, CARD_HUE_PALETTE[idx % CARD_HUE_PALETTE.length] ?? 215);
+    });
+
     const resolvedItems = store.resolveItems(itemIds, templateIds);
-    const payload = buildPayload(resolvedItems);
+    const payload = buildPayload(resolvedItems, hueById);
     if (payload.items.length === 0) {
       await onSelectRole('receiver');
       return;
@@ -186,12 +199,10 @@ export function createApp(deps: AppDependencies): AppController {
   function processReceivedPayload(raw: unknown): void {
     sensor.stopTapDetection();
 
-    const effectiveRole = activeSession?.role ?? currentRole;
-
     const sanitizedResult = link.sanitizePayload(raw);
     if (!sanitizedResult.ok) {
       ui.showError(sanitizedResult.error);
-      if (effectiveRole !== 'exchange' || exchangeSendDone) {
+      if (exchangeSendDone) {
         net.leaveStandby();
         resetInternalState();
       } else {
@@ -200,23 +211,26 @@ export function createApp(deps: AppDependencies): AppController {
       return;
     }
 
-    const historyResult = store.addHistory(sanitizedResult.data);
-    if (!historyResult.ok) {
-      ui.showError(historyResult.error);
-      if (effectiveRole !== 'exchange' || exchangeSendDone) {
-        net.leaveStandby();
-        resetInternalState();
-      } else {
-        exchangeReceiveDone = true;
+    // 空の「！」（受信のみ側の完了通知）は履歴に保存しない
+    if (sanitizedResult.data.length > 0) {
+      const historyResult = store.addHistory(sanitizedResult.data);
+      if (!historyResult.ok) {
+        ui.showError(historyResult.error);
+        if (exchangeSendDone) {
+          net.leaveStandby();
+          resetInternalState();
+        } else {
+          exchangeReceiveDone = true;
+        }
+        return;
       }
-      return;
     }
 
     ui.playReceiveAnimation();
     ui.showReceivedLinks(sanitizedResult.data);
 
-    if (effectiveRole === 'exchange' && !exchangeSendDone) {
-      // 相互交換：自分の sendPayload 完了を待ってからソケットを閉じる
+    if (!exchangeSendDone) {
+      // 自分の sendPayload 完了を待ってからソケットを閉じる
       exchangeReceiveDone = true;
       return;
     }
@@ -244,21 +258,12 @@ export function createApp(deps: AppDependencies): AppController {
 
       if (!sendResult.ok) {
         ui.showError(sendResult.error);
-        if (session.role === 'exchange') {
-          net.leaveStandby();
-          resetInternalState();
-        }
-        return;
-      }
-
-      if (session.role === 'sender') {
-        // 片方向送信完了後は待機状態を片付ける
         net.leaveStandby();
         resetInternalState();
         return;
       }
 
-      // 相互交換：自分の送信完了を記録し、相手からの受信も完了していれば片付ける
+      // 自分の送信完了を記録し、相手からの受信（または空の「！」通知）が揃うまで待機を維持
       exchangeSendDone = true;
       if (hasBufferedReceive) {
         const raw = bufferedReceiveRaw;
@@ -274,13 +279,30 @@ export function createApp(deps: AppDependencies): AppController {
       return;
     }
 
-    // 片方向受信側：既に届いているペイロードがあれば即座に反映し、未着なら受信を待つ
+    // 片方向受信側（＋カード）：空の「！」送信完了通知を相手へ送り、同期を合わせる
+    sensor.stopTapDetection();
+    const emptyPayload: SharePayload = { version: 1, items: [] };
+    const sendResult = await net.sendPayload(session, emptyPayload);
     isProcessingTap = false;
+
+    if (!sendResult.ok && !hasBufferedReceive && !exchangeReceiveDone) {
+      ui.showError(sendResult.error);
+      net.leaveStandby();
+      resetInternalState();
+      return;
+    }
+
+    exchangeSendDone = true;
     if (hasBufferedReceive) {
       const raw = bufferedReceiveRaw;
       bufferedReceiveRaw = undefined;
       hasBufferedReceive = false;
       processReceivedPayload(raw);
+      return;
+    }
+    if (exchangeReceiveDone) {
+      net.leaveStandby();
+      resetInternalState();
     }
   }
 

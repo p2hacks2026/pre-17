@@ -22,12 +22,109 @@ import { sensorStub } from '../../backend/client/src/sensor.stub';
 import { sensorReal, triggerManualTap } from '../../backend/client/src/sensor';
 import { storeStub } from '../../backend/client/src/store.stub';
 import { storeReal } from '../../backend/client/src/store';
-import { bindManualTapTrigger, hydrateInitialData, uiBeta } from './ui';
+import type { ContactItem } from '../../backend/shared/types';
+import {
+  bindManualTapTrigger,
+  decodeShareProfileParam,
+  hydrateInitialData,
+  notifyProfileRestored,
+  uiBeta,
+} from './ui';
 
 const link: LinkModule = { ...linkStub, ...linkReal };
 const store: StoreModule = { ...storeStub, ...storeReal };
 const sensor: SensorModule = { ...sensorStub, ...sensorReal };
 const net: NetModule = { ...netStub, ...netReal };
+
+/**
+ * 起動時に `?share_profile=...` が付与されている場合、
+ * 個別URLとプリセット情報を復元・保存して URL からクエリパラメータを消去する。
+ */
+function restoreSharedProfileFromUrl(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const url = new URL(window.location.href);
+  const rawParam = url.searchParams.get('share_profile');
+  if (!rawParam) {
+    return;
+  }
+
+  // クエリパラメータを URL から消去（リロード時の再適用を防止）
+  url.searchParams.delete('share_profile');
+  const cleanUrl = `${url.pathname}${url.search}${url.hash}`;
+  try {
+    window.history.replaceState(null, '', cleanUrl);
+  } catch {
+    // ignore history restriction
+  }
+
+  const decoded = decodeShareProfileParam(rawParam);
+  if (!decoded) {
+    return;
+  }
+
+  const validItems: ContactItem[] = [];
+  for (const item of decoded.items) {
+    const trimmedValue = item.value.trim();
+    const validated = link.validateLink(trimmedValue);
+    if (!validated.ok) {
+      continue;
+    }
+    validItems.push({
+      id: item.id,
+      type: item.type,
+      label: item.label.trim(),
+      value: trimmedValue,
+    });
+  }
+
+  if (validItems.length === 0) {
+    return;
+  }
+
+  // 未編集の初期サンプル項目が残っていればクリーンアップしてから復元する
+  for (const existing of store.listItems()) {
+    if (
+      (existing.id === 'default-x' && existing.value === 'https://x.com/example') ||
+      (existing.id === 'default-web' && existing.value === 'https://example.com')
+    ) {
+      store.deleteItem(existing.id);
+    }
+  }
+
+  let savedItemsCount = 0;
+  for (const item of validItems) {
+    const res = store.saveItem(item);
+    if (res.ok) {
+      savedItemsCount += 1;
+    }
+  }
+
+  const savedItemIds = new Set(store.listItems().map((it) => it.id));
+  let savedTemplatesCount = 0;
+  for (const tpl of decoded.templates) {
+    const validIds = tpl.itemIds.filter((id) => savedItemIds.has(id));
+    if (!tpl.name.trim() || validIds.length === 0) {
+      continue;
+    }
+    const res = store.saveTemplate({
+      id: tpl.id,
+      name: tpl.name.trim(),
+      itemIds: validIds,
+    });
+    if (res.ok) {
+      savedTemplatesCount += 1;
+    }
+  }
+
+  if (savedItemsCount > 0) {
+    notifyProfileRestored(savedItemsCount, savedTemplatesCount);
+  }
+}
+
+// 別ブラウザ引き継ぎリンク経由の起動時は、初期描画前にデータを自動復元する
+restoreSharedProfileFromUrl();
 
 // PC / HTTP テストでも本物の WebSocket マッチングを試せる手動接触ボタンを接続
 bindManualTapTrigger(() => triggerManualTap());

@@ -233,7 +233,7 @@ function validateSharePayload(payload: unknown): payload is SharePayload {
   if (candidate.version !== 1 || !Array.isArray(candidate.items)) {
     return false;
   }
-  if (candidate.items.length === 0 || candidate.items.length > MAX_ITEMS) {
+  if (candidate.items.length > MAX_ITEMS) {
     return false;
   }
 
@@ -247,6 +247,12 @@ function validateSharePayload(payload: unknown): payload is SharePayload {
       !ALLOWED_ITEM_TYPES.has(item.type as ContactItem['type']) ||
       typeof item.label !== 'string' ||
       typeof item.value !== 'string'
+    ) {
+      return false;
+    }
+    if (
+      item.hue !== undefined &&
+      (typeof item.hue !== 'number' || !Number.isFinite(item.hue) || item.hue < 0 || item.hue > 360)
     ) {
       return false;
     }
@@ -509,9 +515,6 @@ export function createRelayServer(config: RelayServerConfig): RelayServer {
     if (!session || !session.participants.includes(connectionId)) {
       return { ok: false, error: 'SEND_FAILED' };
     }
-    if (session.mode === 'oneway' && session.senderConnectionId !== connectionId) {
-      return { ok: false, error: 'SEND_FAILED' };
-    }
     if (session.relayedFrom.has(connectionId)) {
       return { ok: false, error: 'SEND_FAILED' };
     }
@@ -519,6 +522,15 @@ export function createRelayServer(config: RelayServerConfig): RelayServer {
     if (!validateSharePayload(payload)) {
       logSafeEvent('payload_rejected', { reason: 'invalid_link_or_schema' });
       return { ok: false, error: 'INVALID_LINK' };
+    }
+
+    // 片方向モードの受信側（＋カード）は空の「！」送信完了通知のみ許可する
+    if (
+      session.mode === 'oneway' &&
+      session.senderConnectionId !== connectionId &&
+      payload.items.length > 0
+    ) {
+      return { ok: false, error: 'SEND_FAILED' };
     }
 
     const peerConnectionId =
@@ -545,9 +557,8 @@ export function createRelayServer(config: RelayServerConfig): RelayServer {
 
     session.relayedFrom.add(connectionId);
 
-    // ゼロ永続化：片方向は 1 件、相互交換は両方向（2 件）の転送完了直後にインメモリ状態を即座に破棄
-    const completed =
-      session.mode === 'oneway' || session.relayedFrom.size >= session.participants.length;
+    // ゼロ永続化：双方が送信（片方向受信側は空の「！」送信完了通知）を完了した直後にセッション破棄
+    const completed = session.relayedFrom.size >= session.participants.length;
     if (completed) {
       activeSessions.delete(sessionId);
       standbyPool.delete(session.participants[0]);
