@@ -704,6 +704,31 @@ body {
   transition: opacity 0.16s ease 0s, transform 0.16s ease 0s;
 }
 
+/* 通常時の下部ドーム中央に表示する上向きサイン「∧」 */
+.dome-open-hint {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-color);
+  opacity: 0.78;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+/* ドーム展開中・引き上げ中・送信状態・下スワイプ収納時は自然に消す */
+.bottom-circle.open .dome-open-hint,
+.bottom-circle.pulling .dome-open-hint,
+.bottom-circle.attached .dome-open-hint,
+.bottom-circle.is-dot-only .dome-open-hint,
+.phone-frame.is-empty-space .dome-open-hint {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-4px);
+}
+
 .bottom-circle.open .dome-close-hint {
   opacity: 0.75;
   transform: translateX(-50%) translateY(0);
