@@ -303,8 +303,8 @@ let swipeUpCue!: HTMLDivElement;
 let modeSwitchBtns!: NodeListOf<HTMLButtonElement>;
 let centerTitle!: HTMLDivElement;
 let domeMenuViews!: NodeListOf<HTMLDivElement>;
-let adminToggleBtn!: HTMLButtonElement;
-let adminStateBadge!: HTMLSpanElement;
+let adminToggleBtn: HTMLButtonElement | null = null;
+let adminStateBadge: HTMLSpanElement | null = null;
 let baseBtns!: NodeListOf<HTMLButtonElement>;
 let colorBtns!: NodeListOf<HTMLButtonElement>;
 let historyTabBtns!: NodeListOf<HTMLButtonElement>;
@@ -395,7 +395,7 @@ const modes: [DialModeConfig, DialModeConfig] = [
   },
 ];
 
-let currentModeIndex: 0 | 1 = 0;
+let currentModeIndex: 0 | 1 = 1;
 let currentPos = 0;
 let cardElements: HTMLDivElement[] = [];
 
@@ -3913,8 +3913,12 @@ function applyThemeAndAdminState(): void {
   baseBtns.forEach((b) => b.classList.toggle('active', b.dataset.base === currentBase));
   colorBtns.forEach((b) => b.classList.toggle('active', b.dataset.color === currentColor));
 
-  adminToggleBtn.classList.toggle('is-active', isAdminMode);
-  adminStateBadge.textContent = isAdminMode ? 'ON' : 'OFF';
+  if (adminToggleBtn) {
+    adminToggleBtn.classList.toggle('is-active', isAdminMode);
+  }
+  if (adminStateBadge) {
+    adminStateBadge.textContent = isAdminMode ? 'ON' : 'OFF';
+  }
 
   if (settingsSoundBtn) {
     settingsSoundBtn.textContent = isSoundEnabled ? 'ON' : 'OFF';
@@ -4097,9 +4101,9 @@ function mountUi(): void {
 
       <!-- 画面上部のモード切替（アカウント / パッケージ） -->
       <div class="mode-switcher" role="tablist" aria-label="モード切替">
-        <button type="button" class="mode-switch-btn active" data-page="0" role="tab" aria-selected="true">アカウント</button>
+        <button type="button" class="mode-switch-btn" data-page="0" role="tab" aria-selected="false">アカウント</button>
         <span class="mode-switch-sep" aria-hidden="true">/</span>
-        <button type="button" class="mode-switch-btn" data-page="1" role="tab" aria-selected="false">パッケージ</button>
+        <button type="button" class="mode-switch-btn active" data-page="1" role="tab" aria-selected="true">パッケージ</button>
       </div>
 
       <!-- 中央カードのタイトル表示 -->
@@ -4128,10 +4132,6 @@ function mountUi(): void {
             <nav class="dome-nav-list">
               <button type="button" class="dome-nav-item" data-menu-target="history">履歴</button>
               <button type="button" class="dome-nav-item" data-menu-target="settings">設定</button>
-              <button type="button" id="admin-toggle-btn" class="dome-nav-item dome-admin-btn">
-                <span>管理者権限</span>
-                <span id="admin-state-badge" class="dome-state-badge">OFF</span>
-              </button>
             </nav>
 
             <!-- 4モード切替（ホワイト / ブラック ｜ モノクロ / カラー） -->
@@ -4415,8 +4415,8 @@ function mountUi(): void {
   modeSwitchBtns = appRoot.querySelectorAll<HTMLButtonElement>('.mode-switch-btn');
   centerTitle = document.getElementById('center-title') as HTMLDivElement;
   domeMenuViews = appRoot.querySelectorAll<HTMLDivElement>('.dome-menu-view');
-  adminToggleBtn = document.getElementById('admin-toggle-btn') as HTMLButtonElement;
-  adminStateBadge = document.getElementById('admin-state-badge') as HTMLSpanElement;
+  adminToggleBtn = document.getElementById('admin-toggle-btn') as HTMLButtonElement | null;
+  adminStateBadge = document.getElementById('admin-state-badge') as HTMLSpanElement | null;
   baseBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-base]');
   colorBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-color]');
   historyTabBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-history-tab]');
@@ -4481,6 +4481,7 @@ function mountUi(): void {
 
   attachEventListeners();
   applyThemeAndAdminState();
+  syncModeSwitcherUi(currentModeIndex);
   buildWheelCards(currentModeIndex);
   renderAllCards(1);
   updateCenterTitle(true);
@@ -5139,13 +5140,15 @@ function attachEventListeners(): void {
     });
   });
 
-  adminToggleBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    isAdminMode = !isAdminMode;
-    saveAdminToStorage();
-    applyThemeAndAdminState();
-    playClickTick(isAdminMode ? 1280 : 900);
-  });
+  if (adminToggleBtn) {
+    adminToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      isAdminMode = !isAdminMode;
+      saveAdminToStorage();
+      applyThemeAndAdminState();
+      playClickTick(isAdminMode ? 1280 : 900);
+    });
+  }
 
   baseBtns.forEach((btn) => {
     btn.addEventListener('click', (e) => {
