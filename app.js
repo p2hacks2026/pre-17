@@ -546,6 +546,76 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+// ==========================================
+// 削除・未保存離脱 確認モーダル制御
+// ==========================================
+let activeDetailSession = null;
+
+const actionConfirmModal = document.getElementById("action-confirm-modal");
+const actionConfirmKicker = document.getElementById("action-confirm-kicker");
+const actionConfirmTitle = document.getElementById("action-confirm-title");
+const actionConfirmSub = document.getElementById("action-confirm-sub");
+const actionConfirmCancelBtn = document.getElementById("action-confirm-cancel");
+const actionConfirmOkBtn = document.getElementById("action-confirm-ok");
+
+let onActionConfirmOk = null;
+let onActionConfirmCancel = null;
+
+function openActionConfirmModal({
+  kicker = "確認",
+  title = "保存しますか？",
+  sub = "",
+  cancelText = "保存しない",
+  okText = "保存する",
+  isDanger = false,
+  onOk = null,
+  onCancel = null
+}) {
+  if (!actionConfirmModal) return;
+  if (actionConfirmKicker) actionConfirmKicker.textContent = kicker;
+  if (actionConfirmTitle) actionConfirmTitle.textContent = title;
+  if (actionConfirmSub) actionConfirmSub.textContent = sub;
+  if (actionConfirmCancelBtn) actionConfirmCancelBtn.textContent = cancelText;
+  if (actionConfirmOkBtn) {
+    actionConfirmOkBtn.textContent = okText;
+    actionConfirmOkBtn.classList.toggle("is-danger", Boolean(isDanger));
+  }
+  onActionConfirmOk = onOk;
+  onActionConfirmCancel = onCancel;
+
+  playClickTick(1160);
+  actionConfirmModal.classList.add("open");
+  actionConfirmModal.setAttribute("aria-hidden", "false");
+}
+
+function closeActionConfirmModal() {
+  if (!actionConfirmModal) return;
+  actionConfirmModal.classList.remove("open");
+  actionConfirmModal.setAttribute("aria-hidden", "true");
+  onActionConfirmOk = null;
+  onActionConfirmCancel = null;
+}
+
+if (actionConfirmCancelBtn) {
+  actionConfirmCancelBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const cb = onActionConfirmCancel;
+    playClickTick(900);
+    closeActionConfirmModal();
+    if (typeof cb === "function") cb();
+  });
+}
+
+if (actionConfirmOkBtn) {
+  actionConfirmOkBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const cb = onActionConfirmOk;
+    playClickTick(1280);
+    closeActionConfirmModal();
+    if (typeof cb === "function") cb();
+  });
+}
+
 function buildCardDetailForm(card, cardIdx) {
   const existing = card.querySelector(".card-detail-form");
   if (existing) existing.remove();
@@ -571,6 +641,10 @@ function buildCardDetailForm(card, cardIdx) {
   // パターンA：アカウント詳細・新規追加フォーム（URL / サービス名 / メモ）
   // ==========================================
   if (isAccountMode) {
+    const initialUrl = isNew ? "" : (item.url || "");
+    const initialTitle = isNew ? "" : (item.title || "");
+    const initialMemo = isNew ? "" : (item.memo || "");
+
     form.innerHTML = `
       <div class="detail-top-actions">
         <button type="button" class="detail-icon-btn delete-btn ${isNew ? "hidden" : ""}" aria-label="削除">
@@ -587,17 +661,17 @@ function buildCardDetailForm(card, cardIdx) {
 
       <div class="detail-field-group">
         <label class="detail-field-label">URL</label>
-        <input type="url" class="detail-input url-input" placeholder="https://..." value="${isNew ? "" : escapeHtml(item.url)}" />
+        <input type="url" class="detail-input url-input" placeholder="https://..." value="${escapeHtml(initialUrl)}" />
       </div>
 
       <div class="detail-field-group">
         <label class="detail-field-label">サービス名</label>
-        <input type="text" class="detail-input title-input" placeholder="例: Instagram" value="${isNew ? "" : escapeHtml(item.title)}" />
+        <input type="text" class="detail-input title-input" placeholder="例: Instagram" value="${escapeHtml(initialTitle)}" />
       </div>
 
       <div class="detail-memo-group">
         <label class="detail-field-label">メモ</label>
-        <textarea class="detail-textarea memo-input" placeholder="自分用の覚書（任意）">${isNew ? "" : escapeHtml(item.memo)}</textarea>
+        <textarea class="detail-textarea memo-input" placeholder="自分用の覚書（任意）">${escapeHtml(initialMemo)}</textarea>
       </div>
     `;
 
@@ -607,7 +681,7 @@ function buildCardDetailForm(card, cardIdx) {
     const deleteBtn = form.querySelector(".delete-btn");
     const saveBtn = form.querySelector(".save-btn");
 
-    let isTitleManuallyEdited = !isNew && Boolean(item.title);
+    let isTitleManuallyEdited = !isNew && Boolean(initialTitle);
 
     [urlInput, titleInput, memoInput].forEach((el) => {
       el.addEventListener("focus", () => { isDetailEditing = true; });
@@ -628,8 +702,7 @@ function buildCardDetailForm(card, cardIdx) {
       if (detected) titleInput.value = detected;
     });
 
-    saveBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
+    function commitAccountSave() {
       const rawUrl = urlInput.value.trim();
       let rawTitle = titleInput.value.trim();
       const rawMemo = memoInput.value.trim();
@@ -655,7 +728,6 @@ function buildCardDetailForm(card, cardIdx) {
         saveModesToStorage();
         playClickTick(1320);
 
-        // 追加したばかりの新しいカードが中央に来るように位置を合わせる
         currentPos = 1 - newIndex;
         modes[currentModeIndex].savedPos = currentPos;
         lastDetent = Math.round(currentPos);
@@ -674,18 +746,9 @@ function buildCardDetailForm(card, cardIdx) {
         updateCenterTitle(true);
         closeCardDetail(0);
       }
-    });
+    }
 
-    let confirmDeleteTimer = null;
-    deleteBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (!deleteBtn.classList.contains("confirm-delete")) {
-        deleteBtn.classList.add("confirm-delete");
-        playClickTick(1000);
-        confirmDeleteTimer = setTimeout(() => deleteBtn.classList.remove("confirm-delete"), 2500);
-        return;
-      }
-      if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
+    function executeAccountDelete() {
       const removedId = item.id;
       const realIdx = mode.items.findIndex((it) => it.id === removedId);
       if (realIdx !== -1) {
@@ -703,6 +766,43 @@ function buildCardDetailForm(card, cardIdx) {
         renderAllCards(1);
         updateCenterTitle(true);
       });
+    }
+
+    activeDetailSession = {
+      isNew,
+      hasChanges() {
+        const curUrl = urlInput.value.trim();
+        const curTitle = titleInput.value.trim();
+        const curMemo = memoInput.value.trim();
+        if (isNew) {
+          return Boolean(curUrl || curTitle || curMemo);
+        }
+        return (
+          curUrl !== initialUrl.trim() ||
+          curTitle !== initialTitle.trim() ||
+          curMemo !== initialMemo.trim()
+        );
+      },
+      save: commitAccountSave
+    };
+
+    saveBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      commitAccountSave();
+    });
+
+    deleteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const targetName = titleInput.value.trim() || item.title || "このアカウント";
+      openActionConfirmModal({
+        kicker: "削除の確認",
+        title: "削除しますか？",
+        sub: `「${targetName}」を削除します。この操作は取り消せません。`,
+        cancelText: "キャンセル",
+        okText: "削除する",
+        isDanger: true,
+        onOk: executeAccountDelete
+      });
     });
 
     card.appendChild(form);
@@ -710,15 +810,16 @@ function buildCardDetailForm(card, cardIdx) {
   }
 
   // ==========================================
-  // パターンB：パッケージ詳細・新規追加（ひとまず題名だけ編集・保存可能）
+  // パターンB：パッケージ詳細・新規追加（題名のみ編集・保存可能）
   // ==========================================
   const workingAccountIds = isNew ? [] : [...(item.accountIds || [])];
+  const initialPkgTitle = isNew ? "" : (item.title || "");
 
   form.innerHTML = `
     <div class="pkg-header-row">
       <div class="pkg-title-group">
         <label class="detail-field-label">パッケージ名</label>
-        <input type="text" class="detail-input title-input" placeholder="例: Work" value="${isNew ? "" : escapeHtml(item.title)}" />
+        <input type="text" class="detail-input title-input" placeholder="例: Work" value="${escapeHtml(initialPkgTitle)}" />
       </div>
       <div class="pkg-top-actions">
         <button type="button" class="detail-icon-btn delete-btn ${isNew ? "hidden" : ""}" aria-label="削除">
@@ -787,8 +888,7 @@ function buildCardDetailForm(card, cardIdx) {
     });
   }
 
-  saveBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
+  function commitPackageSave() {
     let rawTitle = titleInput.value.trim();
 
     if (isNew && !rawTitle) {
@@ -825,18 +925,9 @@ function buildCardDetailForm(card, cardIdx) {
       updateCenterTitle(true);
       closeCardDetail(0);
     }
-  });
+  }
 
-  let confirmDeleteTimer = null;
-  deleteBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
-    if (!deleteBtn.classList.contains("confirm-delete")) {
-      deleteBtn.classList.add("confirm-delete");
-      playClickTick(1000);
-      confirmDeleteTimer = setTimeout(() => deleteBtn.classList.remove("confirm-delete"), 2500);
-      return;
-    }
-    if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
+  function executePackageDelete() {
     const realIdx = mode.items.findIndex((it) => it.id === item.id);
     if (realIdx !== -1) {
       mode.items.splice(realIdx, 1);
@@ -847,6 +938,35 @@ function buildCardDetailForm(card, cardIdx) {
       buildWheelCards(currentModeIndex);
       renderAllCards(1);
       updateCenterTitle(true);
+    });
+  }
+
+  activeDetailSession = {
+    isNew,
+    hasChanges() {
+      const curTitle = titleInput.value.trim();
+      if (isNew) return Boolean(curTitle);
+      return curTitle !== initialPkgTitle.trim();
+    },
+    save: commitPackageSave
+  };
+
+  saveBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    commitPackageSave();
+  });
+
+  deleteBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const targetName = titleInput.value.trim() || item.title || "このパッケージ";
+    openActionConfirmModal({
+      kicker: "削除の確認",
+      title: "削除しますか？",
+      sub: `「${targetName}」を削除します。この操作は取り消せません。`,
+      cancelText: "キャンセル",
+      okText: "削除する",
+      isDanger: true,
+      onOk: executePackageDelete
     });
   });
 
@@ -917,6 +1037,7 @@ function closeCardDetail(fromOffsetY = 0, onClosedCallback = null) {
   if (!isDetailOpen || isTransitioning) return;
   isTransitioning = true;
   isDetailSwiping = false;
+  activeDetailSession = null;
 
   if (document.activeElement && typeof document.activeElement.blur === "function") {
     document.activeElement.blur();
@@ -971,6 +1092,36 @@ function closeCardDetail(fromOffsetY = 0, onClosedCallback = null) {
   requestAnimationFrame(animateClose);
 }
 
+function requestCloseDetailWithGuard(fromOffsetY = 0) {
+  if (!isDetailOpen || isTransitioning) return;
+
+  if (activeDetailSession && activeDetailSession.hasChanges()) {
+    const session = activeDetailSession;
+    const card = cardElements[expandedCardIndex];
+    if (card) {
+      renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], 0);
+    }
+
+    openActionConfirmModal({
+      kicker: session.isNew ? "新規追加" : "編集内容の確認",
+      title: "保存しますか？",
+      sub: "入力中の内容がまだ保存されていません。",
+      cancelText: "保存しない",
+      okText: "保存する",
+      isDanger: false,
+      onOk: () => {
+        session.save();
+      },
+      onCancel: () => {
+        closeCardDetail(0);
+      }
+    });
+    return;
+  }
+
+  closeCardDetail(fromOffsetY);
+}
+
 let detailPointerId = null;
 
 detailBackdrop.addEventListener("pointerdown", (e) => {
@@ -979,7 +1130,6 @@ detailBackdrop.addEventListener("pointerdown", (e) => {
   const card = cardElements[expandedCardIndex];
   if (!card) return;
 
-  // フォーム内の入力欄やボタンがタップされた場合は何もしない
   if (e.target.closest("input, textarea, button, label")) {
     return;
   }
@@ -992,7 +1142,7 @@ detailBackdrop.addEventListener("pointerdown", (e) => {
     e.clientY <= rect.bottom;
 
   if (!isInsideCard) {
-    closeCardDetail(0);
+    requestCloseDetailWithGuard(0);
     return;
   }
 
@@ -1034,7 +1184,7 @@ function handleDetailSwipeEnd(e) {
 
   if (detailSwipeDeltaY >= 45) {
     const currentFollowY = Math.min(72, Math.max(0, detailSwipeDeltaY) * 0.55);
-    closeCardDetail(currentFollowY);
+    requestCloseDetailWithGuard(currentFollowY);
   } else {
     const card = cardElements[expandedCardIndex];
     if (card) {
@@ -1573,7 +1723,7 @@ function handleStagePointerEnd(e) {
     if (tappedRel !== 0) {
       snapToTargetPos(snappedPos - tappedRel);
     } else {
-      const item = modes[currentModeIndex].items[cardIdx];
+      const item = modes[currentModeIndex].displayItems[cardIdx];
       if (item) {
         openCardDetail(cardIdx);
       }
@@ -1899,7 +2049,7 @@ function openPeerConfirmModal(mockPeerData) {
   playClickTick(1340);
 
   const mode = modes[currentModeIndex];
-  const item = mode.items[activeCenterIndex];
+  const item = mode.displayItems[activeCenterIndex];
   const itemTitle = item ? item.title : "データ";
 
   if (peerConfirmName) {

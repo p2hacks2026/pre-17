@@ -1967,3 +1967,10 @@ body {
   height: 100%;
   display: block;
 }
+
+/* 削除確認モーダル時の「削除する」ボタン */
+.peer-confirm-btn.is-danger {
+  background: #d93025;
+  color: #ffffff;
+  border-color: transparent;
+}
