@@ -62,7 +62,6 @@ it's me! (イッツミー)
 <img width="300" alt="Screenshot_20261212-182917" src="https://github.com/user-attachments/assets/5d030c00-2cec-48aa-aa7e-33629e0f00d8" />
 <img width="300" alt="Screenshot_20261212-182904" src="https://github.com/user-attachments/assets/4d909ca0-2540-4fe6-8ebb-8c484f8f4142" />
 <img width="300" alt="Screenshot_20261212-182854" src="https://github.com/user-attachments/assets/301c4327-8a4f-46ae-a79b-52b5eb0d6348" />
-user-attachments/assets/be93c6e7-e3b2-4184-a387-f833d240d824" />
 
 ## 開発体制
 
