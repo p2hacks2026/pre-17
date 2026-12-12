@@ -302,6 +302,7 @@ let exclamationHitZone!: HTMLDivElement;
 let swipeUpCue!: HTMLDivElement;
 let modeSwitchBtns!: NodeListOf<HTMLButtonElement>;
 let centerTitle!: HTMLDivElement;
+let centerSubtitle!: HTMLDivElement;
 let domeMenuViews!: NodeListOf<HTMLDivElement>;
 let adminToggleBtn: HTMLButtonElement | null = null;
 let adminStateBadge: HTMLSpanElement | null = null;
@@ -779,6 +780,242 @@ function hslToHex(h: number, s: number, l: number): string {
   return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
 }
 
+// ----------------------------------------------------------------------------
+// パッケージ用グラデーション生成（構成アカウント色 → 縦グラデーション）
+// ----------------------------------------------------------------------------
+
+/** パッケージ1枚ぶんのグラデーション情報。stops[0] がカード下端（＝「！」の点側）の色。 */
+interface PackageGradient {
+  stops: string[];
+  /** カード / 「！」の棒に適用する CSS（下 → 上） */
+  css: string;
+  /** 点・ドーム・UIアクセントに使う基準色（= stops[0]） */
+  base: string;
+  /** グラデーション終端色（= 最後の stop。波紋の2本目などに使用） */
+  tip: string;
+}
+
+function hexToHsl(colorStr: string): [number, number, number] {
+  const [r255, g255, b255] = parseColorToRgb(colorStr, [128, 128, 128]);
+  const r = r255 / 255;
+  const g = g255 / 255;
+  const b = b255 / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  let h = 0;
+  let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return [h, s * 100, l * 100];
+}
+
+/** 色相・明度をずらした色を返す（隣接パッケージの差別化・単色パッケージの2色目生成用） */
+function shiftHexColor(colorStr: string, hueDelta: number, lightDelta: number): string {
+  const [h, s, l] = hexToHsl(colorStr);
+  const nextH = (((h + hueDelta) % 360) + 360) % 360;
+  const nextL = Math.max(8, Math.min(82, l + lightDelta));
+  // 無彩色（黒系）でも色相変化が見えるよう、彩度に下駄を履かせる
+  const nextS = s < 12 && hueDelta !== 0 ? 28 : s;
+  return hslToHex(nextH, nextS, nextL);
+}
+
+function averageColor(colors: string[]): string {
+  if (colors.length === 0) return '#888888';
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (const c of colors) {
+    const rgb = parseColorToRgb(c, [128, 128, 128]);
+    r += rgb[0];
+    g += rgb[1];
+    b += rgb[2];
+  }
+  const n = colors.length;
+  const toHex = (v: number) => Math.round(v / n).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+// ---- OKLCH 変換（鮮やかな中間色を作るため） ----------------------------------
+
+function srgbToLinear(v: number): number {
+  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+}
+
+function linearToSrgb(v: number): number {
+  return v <= 0.0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - 0.055;
+}
+
+function hexToOklch(colorStr: string): [number, number, number] {
+  const [r8, g8, b8] = parseColorToRgb(colorStr, [128, 128, 128]);
+  const r = srgbToLinear(r8 / 255);
+  const g = srgbToLinear(g8 / 255);
+  const b = srgbToLinear(b8 / 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const C = Math.sqrt(A * A + B * B);
+  const H = ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360;
+  return [L, C, H];
+}
+
+function oklchToRgbRaw(L: number, C: number, H: number): [number, number, number] {
+  const hr = (H * Math.PI) / 180;
+  const A = C * Math.cos(hr);
+  const B = C * Math.sin(hr);
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+  return [
+    linearToSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+  ];
+}
+
+/** OKLCH → hex。色域外は彩度だけを落として収める（明度・色相は維持） */
+function oklchToHex(L: number, C: number, H: number): string {
+  let c = C;
+  let rgb = oklchToRgbRaw(L, c, H);
+  for (let i = 0; i < 24 && rgb.some((v) => v < -0.001 || v > 1.001); i += 1) {
+    c *= 0.92;
+    rgb = oklchToRgbRaw(L, c, H);
+  }
+  const toHex = (v: number) =>
+    Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`;
+}
+
+/** 黒・グレー系など、鮮やかにすると別の色になってしまう無彩色か */
+function isAchromaticColor(colorStr: string): boolean {
+  const [, c] = hexToOklch(colorStr);
+  const [, s, l] = hexToHsl(colorStr);
+  return c < 0.045 || s < 20 || l < 16 || l > 92;
+}
+
+/** 色の「鮮やかさ」スコア（彩度が高く、明度が中庸なほど高い） */
+function vividnessScore(colorStr: string): number {
+  const [L, C] = hexToOklch(colorStr);
+  return C * (1 - Math.abs(L - 0.66) * 0.9);
+}
+
+/** 色相はそのままに、彩度を引き上げ明度を発色の良い帯へ寄せる（無彩色はそのまま） */
+function vivifyColor(colorStr: string): string {
+  if (isAchromaticColor(colorStr)) return colorStr.toLowerCase();
+  const [L, C, H] = hexToOklch(colorStr);
+  const nextL = Math.max(0.6, Math.min(0.74, L));
+  const nextC = Math.max(C * 1.15, 0.2);
+  return oklchToHex(nextL, nextC, H);
+}
+
+/**
+ * 2色の間を OKLCH の短い色相経路で補間した中間色。
+ * sRGB の直線補間だと補色同士（例：ピンク→グリーン）が灰色に濁るため、
+ * 中間色を明示して途中も鮮やかなまま保つ。
+ */
+function vividMidpoint(a: string, b: string): string {
+  const [La, Ca, Ha] = hexToOklch(a);
+  const [Lb, Cb, Hb] = hexToOklch(b);
+  const achroA = Ca < 0.045;
+  const achroB = Cb < 0.045;
+  let H: number;
+  if (achroA && !achroB) H = Hb;
+  else if (achroB && !achroA) H = Ha;
+  else {
+    let d = Hb - Ha;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    H = (Ha + d / 2 + 360) % 360;
+  }
+  const C = achroA || achroB ? (Ca + Cb) / 2 : Math.max(Ca, Cb);
+  return oklchToHex((La + Lb) / 2, C, H);
+}
+
+/** 描画用の色列：2色なら鮮やかな中間色を挟んだ3点にする */
+function expandGradientForRender(stops: string[]): string[] {
+  if (stops.length === 2) return [stops[0]!, vividMidpoint(stops[0]!, stops[1]!), stops[1]!];
+  return stops;
+}
+
+/**
+ * 構成色からグラデーション用の色列（最大2色）を決める。
+ * - 重複を除いて1色しかなければ単色のまま（加工しない）
+ * - 3色以上あるときは、無彩色より有彩色を優先し、鮮やかさ上位2色を元の並び順で採用
+ * - 2色になった場合は各色を鮮やかに補正する
+ */
+function normalizeGradientStops(colors: string[], maxStops = 2): string[] {
+  const unique: string[] = [];
+  for (const c of colors) {
+    const lower = c.trim().toLowerCase();
+    if (lower && !unique.includes(lower)) unique.push(lower);
+  }
+  if (unique.length <= 1) return unique;
+
+  let picked: string[];
+  if (unique.length <= maxStops) {
+    picked = unique;
+  } else {
+    const chromatic = unique.filter((c) => !isAchromaticColor(c));
+    if (chromatic.length >= maxStops) {
+      const top = [...chromatic]
+        .sort((a, b) => vividnessScore(b) - vividnessScore(a))
+        .slice(0, maxStops);
+      picked = unique.filter((c) => top.includes(c));
+    } else {
+      // 有彩色が足りない場合は有彩色＋先頭/末尾の色で埋める
+      picked = [...chromatic];
+      for (const c of [unique[0]!, unique[unique.length - 1]!, ...unique]) {
+        if (picked.length >= maxStops) break;
+        if (!picked.includes(c)) picked.push(c);
+      }
+      picked = unique.filter((c) => picked.includes(c));
+    }
+  }
+  return picked.map((c) => vivifyColor(c));
+}
+
+function buildGradientCss(stops: string[], direction = 'to top'): string {
+  if (stops.length === 1) return `linear-gradient(${direction}, ${stops[0]}, ${stops[0]})`;
+  return `linear-gradient(${direction}, ${expandGradientForRender(stops).join(', ')})`;
+}
+
+function makePackageGradient(stops: string[]): PackageGradient {
+  return {
+    stops,
+    css: buildGradientCss(stops),
+    base: stops[0]!,
+    tip: stops[stops.length - 1]!,
+  };
+}
+
+/** 配色が「完全一致」かを判定（並び順違いも同一配色とみなす） */
+function isSameColorScheme(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (!a || !b || a.length !== b.length) return false;
+  const sa = [...a].sort().join('|');
+  const sb = [...b].sort().join('|');
+  return sa === sb;
+}
+
+/**
+ * 隣と配色が被った場合の変化バリエーション。
+ * k=1: 色相+18°/明度+6, k=2: 色相-18°/明度-6, k=3: +36°/+12 ...
+ */
+function variantGradientStops(stops: string[], k: number): string[] {
+  if (k <= 0) return stops;
+  const step = Math.ceil(k / 2);
+  const sign = k % 2 === 1 ? 1 : -1;
+  return stops.map((c) => shiftHexColor(c, sign * 18 * step, sign * 6 * step));
+}
+
 function detectServiceEntryFromUrl(rawUrl: string): (typeof DOMAIN_SERVICE_MAP)[number] | null {
   const trimmed = rawUrl.trim().toLowerCase();
   if (!trimmed) return null;
@@ -886,6 +1123,19 @@ function formatDateTime(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+/** 受信リンクごとの色（ブランド色 → hue → パレット）を並べた色列 */
+function resolveIncomingGradientStops(links: SafeLink[]): string[] {
+  const colors = links.map((link, idx) => {
+    const entry = detectServiceEntryFromUrl(link.value) || detectServiceEntryFromUrl(link.domain);
+    if (entry) return entry.color;
+    if (typeof link.hue === 'number' && Number.isFinite(link.hue)) {
+      return hslToHex(link.hue, 72, 50);
+    }
+    return CARD_COLOR_PALETTE[idx % CARD_COLOR_PALETTE.length]!.bg;
+  });
+  return normalizeGradientStops(colors);
 }
 
 function resolveIncomingAccentColor(links: SafeLink[]): string {
@@ -1083,15 +1333,72 @@ function getItemAccentColor(modeIndex: 0 | 1, itemIndex: number): { bg: string; 
   if (modeIndex === 0) {
     return detectColorForUrl(item.url, itemIndex);
   }
-  // パッケージは含まれる先頭アカウントのブランド色、なければインデックスパレット
-  const firstAccId = item.accountIds?.[0];
-  if (firstAccId) {
-    const accIdx = modes[0].items.findIndex((a) => a.id === firstAccId);
-    if (accIdx >= 0) {
-      return detectColorForUrl(modes[0].items[accIdx]?.url, accIdx);
-    }
+  // パッケージはグラデーションの基準色（下端＝「！」の点の色）
+  const gradient = getPackageGradient(itemIndex);
+  if (gradient) {
+    return { bg: gradient.base, fg: getAutoContrastColor(averageColor(gradient.stops)) };
   }
   return CARD_COLOR_PALETTE[itemIndex % CARD_COLOR_PALETTE.length]!;
+}
+
+/** パッケージ（itemIndex）の構成アカウント色から素のグラデーション色列を作る */
+function getRawPackageStops(itemIndex: number): string[] {
+  const item = modes[1].items[itemIndex];
+  if (!item || item.isAddCard) return [];
+  const colors = (item.accountIds ?? [])
+    .map((accId) => getAccountColorById(accId))
+    .filter((c) => c.length > 0);
+  if (colors.length === 0) {
+    colors.push(CARD_COLOR_PALETTE[itemIndex % CARD_COLOR_PALETTE.length]!.bg);
+  }
+  // 1色しかないパッケージは単色のまま（グラデーション化しない）
+  return normalizeGradientStops(colors);
+}
+
+/**
+ * 全パッケージのグラデーションを、隣り合うパッケージと配色が完全一致しないよう決定する。
+ * ダイヤルは 5 枚以上で循環するため、末尾と先頭の隣接も考慮する。
+ */
+function computePackageGradients(): Array<PackageGradient | null> {
+  const items = modes[1].items;
+  const total = items.length;
+  const result: Array<PackageGradient | null> = items.map(() => null);
+  const circular = isCircularMode(total);
+
+  for (let i = 0; i < total; i += 1) {
+    const item = items[i]!;
+    if (item.isAddCard) continue;
+    const raw = getRawPackageStops(i);
+    const prev = i > 0 ? result[i - 1] : null;
+    // 循環時は「最後のパッケージ」と「先頭のパッケージ」も隣同士
+    const wrapNeighbor = circular && i === total - 1 ? result[0] : null;
+
+    let chosen = raw;
+    for (let k = 0; k < 12; k += 1) {
+      const candidate = variantGradientStops(raw, k);
+      const clashPrev = prev ? isSameColorScheme(candidate, prev.stops) : false;
+      const clashWrap = wrapNeighbor ? isSameColorScheme(candidate, wrapNeighbor.stops) : false;
+      if (!clashPrev && !clashWrap) {
+        chosen = candidate;
+        break;
+      }
+    }
+    result[i] = makePackageGradient(chosen);
+  }
+  return result;
+}
+
+let packageGradientCache: { key: string; list: Array<PackageGradient | null> } | null = null;
+
+function getPackageGradient(itemIndex: number): PackageGradient | null {
+  const key = JSON.stringify([
+    modes[1].items.map((it) => [it.id, it.isAddCard, it.accountIds ?? []]),
+    modes[0].items.map((it) => [it.id, it.url ?? '']),
+  ]);
+  if (!packageGradientCache || packageGradientCache.key !== key) {
+    packageGradientCache = { key, list: computePackageGradients() };
+  }
+  return packageGradientCache.list[itemIndex] ?? null;
 }
 
 function getAccountColorById(accId: string): string {
@@ -1169,12 +1476,25 @@ function buildWheelCards(modeIndex: 0 | 1): void {
     if (item.isAddCard) card.classList.add('is-add-card');
     card.dataset.index = String(slotIdx);
     card.dataset.itemIndex = String(itemIdx);
+    card.dataset.itemId = item.id;
 
     const palette = getItemAccentColor(modeIndex, itemIdx);
     card.style.setProperty('--card-accent', palette.bg);
     card.style.setProperty('--card-accent-fg', palette.fg);
 
-    if (isDarkHexColor(palette.bg)) {
+    const pkgGradient = modeIndex === 1 && !item.isAddCard ? getPackageGradient(itemIdx) : null;
+    // パッケージは常に 2 色変数（--g1 下端 / --g2 上端）で描画する。
+    // 単色パッケージは --g1 = --g2 なので見た目は単色のまま。
+    // 2 変数を @property で登録しているため、構成変更時に色が滑らかに遷移する。
+    if (pkgGradient) {
+      card.classList.add('has-gradient');
+      const g1 = pkgGradient.base;
+      const g2 = pkgGradient.tip;
+      applyCardGradientWithTransition(card, item.id, g1, g2);
+      if (isDarkHexColor(averageColor(pkgGradient.stops))) {
+        card.classList.add('is-dark-accent');
+      }
+    } else if (isDarkHexColor(palette.bg)) {
       card.classList.add('is-dark-accent');
     }
 
@@ -1201,6 +1521,137 @@ function buildWheelCards(modeIndex: 0 | 1): void {
     dialWheel.appendChild(card);
     return card;
   });
+  if (modeIndex === 1) packageColorsInitialized = true;
+}
+
+// ----------------------------------------------------------------------------
+// パッケージ色の滑らかな遷移
+// ----------------------------------------------------------------------------
+
+/** 直前に描画したパッケージ色（item.id → [下端, 上端]）。再構築後の遷移の起点にする。 */
+const lastPackageColors = new Map<string, [string, string]>();
+/** 初回描画（起動直後）はアニメーションさせないためのフラグ */
+let packageColorsInitialized = false;
+
+function setCardGradientVars(card: HTMLDivElement, g1: string, g2: string): void {
+  card.style.setProperty('--g1', g1);
+  card.style.setProperty('--g2', g2);
+  // 中間色（OKLCH 補間）も @property 登録済みなので、3点まとめて滑らかに遷移する
+  card.style.setProperty('--gm', g1 === g2 ? g1 : vividMidpoint(g1, g2));
+}
+
+/**
+ * カードへ最終色を設定する。前回色が分かっていれば前回色から描画を始め、
+ * 次フレームで最終色へ切り替えて CSS トランジション（@property --g1/--g2）で遷移させる。
+ */
+function applyCardGradientWithTransition(
+  card: HTMLDivElement,
+  itemId: string,
+  g1: string,
+  g2: string,
+): void {
+  card.dataset.g1 = g1;
+  card.dataset.g2 = g2;
+  const prev =
+    lastPackageColors.get(itemId) ??
+    // 新規作成されたパッケージは「＋」カードの灰色から色づく
+    (packageColorsInitialized ? ([ADD_CARD_COLOR.bg, ADD_CARD_COLOR.bg] as [string, string]) : null);
+  lastPackageColors.set(itemId, [g1, g2]);
+
+  if (!prev || (prev[0] === g1 && prev[1] === g2)) {
+    setCardGradientVars(card, g1, g2);
+    return;
+  }
+  setCardGradientVars(card, prev[0], prev[1]);
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (card.dataset.g1 === g1 && card.dataset.g2 === g2) {
+        setCardGradientVars(card, g1, g2);
+      }
+    });
+  });
+}
+
+/** 詳細編集中のライブプレビュー：構成アカウントから2色を出してカードへ反映（遷移付き） */
+function previewPackageColorsOnCard(card: HTMLDivElement, accountIds: string[]): void {
+  const colors = accountIds.map((id) => getAccountColorById(id)).filter((c) => c.length > 0);
+  if (colors.length === 0) return;
+  const stops = normalizeGradientStops(colors);
+  const g1 = stops[0]!;
+  const g2 = stops[stops.length - 1]!;
+  if (card.dataset.origG1 === undefined) {
+    card.dataset.origG1 = card.dataset.g1 ?? g1;
+    card.dataset.origG2 = card.dataset.g2 ?? g2;
+    card.dataset.origAccent = card.style.getPropertyValue('--card-accent');
+  }
+  card.dataset.g1 = g1;
+  card.dataset.g2 = g2;
+  card.dataset.pkgPreviewDirty = '1';
+  setCardGradientVars(card, g1, g2);
+  card.style.setProperty('--card-accent', g1);
+  syncActiveAccentFromCard(card);
+}
+
+/** 詳細を閉じる際：保存なら現在色を遷移起点として記録、キャンセルなら元の色へ戻す */
+function settlePackagePreviewOnClose(card: HTMLDivElement): void {
+  if (card.dataset.pkgPreviewDirty !== '1') return;
+  const id = card.dataset.itemId ?? '';
+  if (card.dataset.pkgPreviewCommit === '1') {
+    if (id && card.dataset.g1 && card.dataset.g2) {
+      lastPackageColors.set(id, [card.dataset.g1, card.dataset.g2]);
+    }
+  } else {
+    const g1 = card.dataset.origG1 ?? card.dataset.g1 ?? '';
+    const g2 = card.dataset.origG2 ?? card.dataset.g2 ?? '';
+    card.dataset.g1 = g1;
+    card.dataset.g2 = g2;
+    setCardGradientVars(card, g1, g2);
+    if (card.dataset.origAccent) card.style.setProperty('--card-accent', card.dataset.origAccent);
+    syncActiveAccentFromCard(card);
+  }
+  delete card.dataset.pkgPreviewDirty;
+  delete card.dataset.pkgPreviewCommit;
+  delete card.dataset.origG1;
+  delete card.dataset.origG2;
+  delete card.dataset.origAccent;
+}
+
+function syncActiveAccentFromCard(card: HTMLDivElement): void {
+  const accent = card.style.getPropertyValue('--card-accent').trim();
+  if (accent) {
+    phoneFrame.style.setProperty('--active-accent', accent);
+    phoneFrame.style.setProperty('--active-accent-fg', getAutoContrastColor(accent));
+  }
+  applyActiveGradientFromCard(card);
+}
+
+/**
+ * 中央カードがパッケージならそのグラデーションを phoneFrame へ伝播する。
+ * 送信「！」/「i」の点・波紋・ハロー・相手確認アバター等はこの変数を参照する。
+ */
+function applyActiveGradientFromCard(card: HTMLDivElement | undefined): void {
+  const g1 = card?.classList.contains('has-gradient') ? (card.dataset.g1 ?? '') : '';
+  const g2 = card?.classList.contains('has-gradient') ? (card.dataset.g2 ?? '') : '';
+  // 単色パッケージ（g1 = g2）は従来どおり単色扱い
+  if (g1 && g2 && g1 !== g2) {
+    phoneFrame.style.setProperty('--active-gradient', buildGradientCss([g1, g2]));
+    phoneFrame.style.setProperty('--active-accent-tip', g2);
+    phoneFrame.classList.add('has-active-gradient');
+  } else {
+    phoneFrame.style.removeProperty('--active-gradient');
+    phoneFrame.style.removeProperty('--active-accent-tip');
+    phoneFrame.classList.remove('has-active-gradient');
+  }
+}
+
+function getSubtitleForCard(item: DialCardItem | undefined): string {
+  if (!item) return '';
+  if (item.isAddCard) {
+    return currentModeIndex === 0
+      ? '＋ をタップしてSNSや連絡先を登録'
+      : '＋ をタップして連絡先をひとつにまとめる';
+  }
+  return 'タップで編集 ・ 上に引き上げて送信';
 }
 
 function updateCenterTitle(immediate = false): void {
@@ -1208,6 +1659,7 @@ function updateCenterTitle(immediate = false): void {
   const centerIdx = getCenterCardIndex();
   const item = getItemForSlot(currentModeIndex, centerIdx);
   const nextTitle = item?.title ?? '';
+  const nextSubtitle = getSubtitleForCard(item);
 
   const activeCard = cardElements[centerIdx];
   if (activeCard) {
@@ -1217,6 +1669,7 @@ function updateCenterTitle(immediate = false): void {
       phoneFrame.style.setProperty('--active-accent', accent);
       phoneFrame.style.setProperty('--active-accent-fg', autoFg);
     }
+    applyActiveGradientFromCard(activeCard);
   }
 
   if (nextTitle === displayedTitleText && !immediate) return;
@@ -1229,15 +1682,24 @@ function updateCenterTitle(immediate = false): void {
     centerTitle.classList.remove('is-switching');
     centerTitle.classList.toggle('is-jp', isJapanese);
     centerTitle.textContent = nextTitle;
+    if (centerSubtitle) {
+      centerSubtitle.classList.remove('is-switching');
+      centerSubtitle.textContent = nextSubtitle;
+    }
     return;
   }
 
   centerTitle.classList.add('is-switching');
+  centerSubtitle?.classList.add('is-switching');
   if (titleSwitchTimer !== null) window.clearTimeout(titleSwitchTimer);
   titleSwitchTimer = window.setTimeout(() => {
     centerTitle.classList.toggle('is-jp', isJapanese);
     centerTitle.textContent = nextTitle;
     centerTitle.classList.remove('is-switching');
+    if (centerSubtitle) {
+      centerSubtitle.textContent = nextSubtitle;
+      centerSubtitle.classList.remove('is-switching');
+    }
   }, 90);
 }
 
@@ -1490,6 +1952,7 @@ function showInlineDetailError(message: string): void {
   if (!errEl) return;
   errEl.textContent = message;
   errEl.classList.add('show');
+  delete card.dataset.pkgPreviewCommit;
   playClickTick(680);
 }
 
@@ -1943,6 +2406,7 @@ function buildCardDetailForm(card: HTMLDivElement, cardIdx: number): void {
         workingAccountIds = workingAccountIds.filter((id) => id !== accId);
         playClickTick(950);
         renderPackageStack();
+        if (!isNew) previewPackageColorsOnCard(card, workingAccountIds);
       });
 
       stackList.appendChild(row);
@@ -1983,6 +2447,7 @@ function buildCardDetailForm(card: HTMLDivElement, cardIdx: number): void {
         playClickTick(1200);
         pickerDrawer.classList.remove('open');
         renderPackageStack();
+        if (!isNew) previewPackageColorsOnCard(card, workingAccountIds);
         requestAnimationFrame(() => {
           stackList.scrollTop = stackList.scrollHeight;
         });
@@ -2026,6 +2491,7 @@ function buildCardDetailForm(card: HTMLDivElement, cardIdx: number): void {
 
     pendingDetailClose = true;
     playClickTick(1320);
+    card.dataset.pkgPreviewCommit = '1';
     boundHandlers?.onSaveTemplate(templateToSave);
   };
 
@@ -2150,6 +2616,7 @@ function closeCardDetail(fromOffsetY = 0, onClosedCallback?: () => void): void {
   detailBackdrop.classList.remove('active');
   phoneFrame.classList.remove('detail-open');
   if (card) {
+    settlePackagePreviewOnClose(card);
     card.classList.remove('form-ready', 'is-expanded');
   }
 
@@ -2808,6 +3275,9 @@ function restoreHomeFromTransferVisuals(animateCardsIn: boolean): void {
   if (centerTitle) {
     centerTitle.style.opacity = '';
   }
+  if (centerSubtitle) {
+    centerSubtitle.style.opacity = '';
+  }
 
   isMenuOpen = false;
   isSendingStep1 = false;
@@ -2885,6 +3355,9 @@ function renderHomeMochiRetract(progress: number): void {
 
   if (centerTitle) {
     centerTitle.style.opacity = String(Math.max(0, 1 - p * 1.4));
+  }
+  if (centerSubtitle) {
+    centerSubtitle.style.opacity = String(Math.max(0, 1 - p * 1.4));
   }
 }
 
@@ -2995,12 +3468,16 @@ function cancelPullDownToHome(): void {
     if (centerTitle) {
       centerTitle.style.opacity = String(easeOut);
     }
+    if (centerSubtitle) {
+      centerSubtitle.style.opacity = String(easeOut);
+    }
 
     if (elapsed < totalDur) {
       requestAnimationFrame(stepBack);
     } else {
       emptyPullProgress = 0;
       if (centerTitle) centerTitle.style.opacity = '';
+      if (centerSubtitle) centerSubtitle.style.opacity = '';
       bottomSwipeZone.classList.remove('hidden');
       renderAllCards(1);
       isTransitioning = false;
@@ -3075,16 +3552,19 @@ function returnFromEmptySpaceToHome(notifyBackendCancel = false): void {
         if (centerTitle) {
           centerTitle.style.opacity = String(easeOut);
         }
+        if (centerSubtitle) {
+          centerSubtitle.style.opacity = String(easeOut);
+        }
 
         if (elapsed < totalDur) {
           requestAnimationFrame(stepMochiReturn);
         } else {
           emptyPullProgress = 0;
           if (centerTitle) centerTitle.style.opacity = '';
+          if (centerSubtitle) centerSubtitle.style.opacity = '';
           bottomSwipeZone.classList.remove('hidden');
-          activeTransfer = null;
-          matchedSession = null;
           renderAllCards(1);
+          updateCenterTitle(true);
           isTransitioning = false;
           isLocalExitAnimating = false;
         }
@@ -3096,12 +3576,36 @@ function returnFromEmptySpaceToHome(notifyBackendCancel = false): void {
 
   requestAnimationFrame(stepFlyUp);
 }
-
 // ============================================================================
 // 受信演出：上から色付き「！」が降下 → 色が抜けて液体で空間を満たす → リンク一覧表示
 // ============================================================================
 
-function syncDrainSvgToColoredExclamation(color = '#1d9bf0'): {
+/** SVG の linearGradient の stop を色列で書き換える */
+function setSvgGradientStops(gradientId: string, stops: string[]): void {
+  const grad = document.getElementById(gradientId);
+  if (!grad) return;
+  const list = expandGradientForRender(stops.length > 0 ? stops : ['#1d9bf0']);
+  const ns = 'http://www.w3.org/2000/svg';
+  while (grad.firstChild) grad.removeChild(grad.firstChild);
+  const n = Math.max(1, list.length - 1);
+  list.forEach((c, i) => {
+    const stop = document.createElementNS(ns, 'stop');
+    stop.setAttribute('offset', list.length === 1 ? '0' : (i / n).toFixed(3));
+    stop.setAttribute('stop-color', c);
+    grad.appendChild(stop);
+  });
+  if (list.length === 1) {
+    const stop = document.createElementNS(ns, 'stop');
+    stop.setAttribute('offset', '1');
+    stop.setAttribute('stop-color', list[0]!);
+    grad.appendChild(stop);
+  }
+}
+
+function syncDrainSvgToColoredExclamation(
+  color = '#1d9bf0',
+  stops: string[] = [color],
+): {
   w: number;
   h: number;
   topY: number;
@@ -3114,7 +3618,15 @@ function syncDrainSvgToColoredExclamation(color = '#1d9bf0'): {
   receiveDrainSvg.setAttribute('viewBox', `0 0 ${fw} ${fh}`);
   drainLiquidRect.setAttribute('width', String(fw));
   drainLiquidRect.setAttribute('height', String(fh));
-  drainLiquidRect.setAttribute('fill', color);
+
+  // 「！」の棒（下→上）と、空間を満たす液体（画面下→上）を同じ色列でグラデーション化
+  setSvgGradientStops('drainBarGrad', stops);
+  setSvgGradientStops('drainLiquidGrad', stops);
+  const liquidGrad = document.getElementById('drainLiquidGrad');
+  if (liquidGrad) {
+    liquidGrad.setAttribute('y1', String(fh));
+    liquidGrad.setAttribute('y2', '0');
+  }
 
   const barEl = receiveColoredExcEl.querySelector<HTMLDivElement>('.receive-colored-bar');
   const dotEl = receiveColoredExcEl.querySelector<HTMLDivElement>('.receive-colored-dot');
@@ -3141,7 +3653,6 @@ function syncDrainSvgToColoredExclamation(color = '#1d9bf0'): {
       el.setAttribute('y', by.toFixed(1));
       el.setAttribute('width', bw.toFixed(1));
       el.setAttribute('height', bh.toFixed(1));
-      if (id === 'drain-colored-bar-base') el.setAttribute('fill', color);
     }
   });
 
@@ -3158,10 +3669,14 @@ function syncDrainSvgToColoredExclamation(color = '#1d9bf0'): {
   return { w: fw, h: fh, topY: by, bottomY: dcy + dr };
 }
 
-function playExclamationDrainIntoSpace(color: string, onComplete?: () => void): void {
+function playExclamationDrainIntoSpace(
+  color: string,
+  onComplete?: () => void,
+  stops: string[] = [color],
+): void {
   isTransitioning = true;
 
-  const m = syncDrainSvgToColoredExclamation(color);
+  const m = syncDrainSvgToColoredExclamation(color, stops);
   receiveDrainStage.classList.add('active');
   receiveColoredExcEl.style.opacity = '0';
 
@@ -3223,6 +3738,8 @@ function playExclamationDrainIntoSpace(color: string, onComplete?: () => void): 
 
 function playIncomingExclamationDrop(options: {
   color?: string;
+  /** 受信リンク群の色列（2色以上ならグラデーションの「！」になる） */
+  stops?: string[];
   delay?: number;
   duration?: number;
   onComplete?: () => void;
@@ -3232,6 +3749,7 @@ function playIncomingExclamationDrop(options: {
   isTransitioning = true;
 
   const { color = '#1d9bf0', delay = 220, duration = 660, onComplete } = options;
+  const stops = options.stops && options.stops.length > 0 ? options.stops : [color];
 
   receiveColoredExcEl.style.transition = '';
   receiveColoredExcEl.style.bottom = '42px';
@@ -3239,6 +3757,8 @@ function playIncomingExclamationDrop(options: {
   receiveColoredExcEl.style.width = '68px';
   receiveColoredExcEl.style.gap = '22.5px';
   receiveColoredExcEl.style.setProperty('--rec-piece-color', color);
+  receiveColoredExcEl.style.setProperty('--rec-piece-gradient', buildGradientCss(stops));
+  receiveColoredExcEl.classList.toggle('is-gradient', stops.length >= 2);
   receiveColoredExcEl.style.transform = 'translate(-50%, -620px)';
   receiveColoredExcEl.style.opacity = '0';
 
@@ -3275,7 +3795,7 @@ function playIncomingExclamationDrop(options: {
         isTransitioning = false;
 
         window.setTimeout(() => {
-          playExclamationDrainIntoSpace(color, onComplete);
+          playExclamationDrainIntoSpace(color, onComplete, stops);
         }, 260);
       }
     }
@@ -3700,9 +4220,11 @@ function handleIncomingLinksPresentation(links: SafeLink[]): void {
     receiveEmptyExcEl.style.opacity = '0';
   }
 
-  const incomingColor = resolveIncomingAccentColor(links);
+  const incomingStops = resolveIncomingGradientStops(links);
+  const incomingColor = incomingStops[0] ?? resolveIncomingAccentColor(links);
   playIncomingExclamationDrop({
     color: incomingColor,
+    stops: incomingStops.length > 0 ? incomingStops : [incomingColor],
     delay: 180,
     duration: 640,
     onComplete: () => {
@@ -4165,8 +4687,9 @@ function mountUi(): void {
         <button type="button" class="mode-switch-btn active" data-page="1" role="tab" aria-selected="true">パッケージ</button>
       </div>
 
-      <!-- 中央カードのタイトル表示 -->
+      <!-- 中央カードのタイトル・操作ヒント表示 -->
       <div id="center-title" class="center-title"></div>
+      <div id="center-subtitle" class="center-subtitle"></div>
 
       <!-- ダイヤルステージ -->
       <div id="dial-stage" class="dial-stage">
@@ -4380,15 +4903,23 @@ function mountUi(): void {
               <rect id="drain-mask-bar-hole" x="171" y="532" width="48" height="196" rx="3" fill="#000000" />
               <circle id="drain-mask-dot-hole" cx="195" cy="775" r="24.5" fill="#000000" />
             </mask>
+            <linearGradient id="drainBarGrad" x1="0" y1="1" x2="0" y2="0">
+              <stop offset="0" stop-color="#1d9bf0" />
+              <stop offset="1" stop-color="#1d9bf0" />
+            </linearGradient>
+            <linearGradient id="drainLiquidGrad" gradientUnits="userSpaceOnUse" x1="0" y1="844" x2="0" y2="0">
+              <stop offset="0" stop-color="#1d9bf0" />
+              <stop offset="1" stop-color="#1d9bf0" />
+            </linearGradient>
             <clipPath id="drainRemainingExcClip">
               <path id="drain-remaining-exc-path" d="M 0 520 L 390 520 L 390 900 L 0 900 Z" />
             </clipPath>
           </defs>
           <g clip-path="url(#drainRemainingExcClip)">
-            <rect id="drain-colored-bar-base" x="171" y="532" width="48" height="196" rx="3" fill="#1d9bf0" />
+            <rect id="drain-colored-bar-base" x="171" y="532" width="48" height="196" rx="3" fill="url(#drainBarGrad)" />
             <circle id="drain-colored-dot-base" cx="195" cy="775" r="24.5" fill="#1d9bf0" />
           </g>
-          <rect id="drain-liquid-rect" x="0" y="0" width="390" height="844" fill="#1d9bf0" mask="url(#drainOuterLiquidMask)" />
+          <rect id="drain-liquid-rect" x="0" y="0" width="390" height="844" fill="url(#drainLiquidGrad)" mask="url(#drainOuterLiquidMask)" />
         </svg>
       </div>
 
@@ -4465,6 +4996,7 @@ function mountUi(): void {
   swipeUpCue = document.getElementById('swipe-up-cue') as HTMLDivElement;
   modeSwitchBtns = appRoot.querySelectorAll<HTMLButtonElement>('.mode-switch-btn');
   centerTitle = document.getElementById('center-title') as HTMLDivElement;
+  centerSubtitle = document.getElementById('center-subtitle') as HTMLDivElement;
   domeMenuViews = appRoot.querySelectorAll<HTMLDivElement>('.dome-menu-view');
   adminToggleBtn = document.getElementById('admin-toggle-btn') as HTMLButtonElement | null;
   adminStateBadge = document.getElementById('admin-state-badge') as HTMLSpanElement | null;

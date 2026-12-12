@@ -3098,3 +3098,224 @@ body.theme-black-backdrop {
 .onboarding-start-btn:not(:disabled):active {
   transform: scale(0.97);
 }
+
+.center-subtitle {
+  position: absolute;
+  /* 中央タイトル（top: clamp(92px, 19%, 170px) / 約58px 高）の直下に配置して重なりを防ぐ */
+  top: calc(clamp(92px, 19%, 170px) + 72px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 84%;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 300;
+  letter-spacing: 0.06em;
+  color: rgba(17, 17, 17, 0.48);
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 5;
+}
+
+.phone-frame.theme-black .center-subtitle {
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.center-subtitle.is-switching {
+  opacity: 0;
+  transform: translate(-50%, 4px);
+}
+
+.phone-frame.menu-open .center-subtitle,
+.phone-frame.detail-open .center-subtitle,
+.phone-frame.sending-step1 .center-subtitle,
+.phone-frame.sending-step2 .center-subtitle,
+.phone-frame.is-empty-space .center-subtitle {
+  opacity: 0 !important;
+}
+
+/* 画面最上部の受信引き下げハンドル（天井の弧 ＋ ∨ 引き下げて受信） */
+.top-receive-cue {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  height: 46px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  color: rgba(17, 17, 17, 0.36);
+  cursor: pointer;
+  z-index: 6;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.top-receive-arch {
+  position: absolute;
+  top: -312px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: rgba(17, 17, 17, 0.04);
+  border-bottom: 1px solid rgba(17, 17, 17, 0.09);
+  pointer-events: none;
+  transition: transform 0.25s ease, background 0.25s ease;
+}
+
+.top-receive-chevron {
+  position: relative;
+  z-index: 1;
+  margin-top: 6px;
+  opacity: 0.85;
+  animation: topCueFloat 2.6s ease-in-out infinite;
+}
+
+.top-receive-label {
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 300;
+  letter-spacing: 0.08em;
+}
+
+.top-receive-cue:active .top-receive-arch {
+  transform: translateX(-50%) translateY(4px);
+}
+
+.phone-frame.theme-black .top-receive-cue {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.phone-frame.theme-black .top-receive-arch {
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+.phone-frame.menu-open .top-receive-cue,
+.phone-frame.detail-open .top-receive-cue,
+.phone-frame.sending-step1 .top-receive-cue,
+.phone-frame.sending-step2 .top-receive-cue,
+.phone-frame.is-empty-space .top-receive-cue {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+@keyframes topCueFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(2.5px);
+  }
+}
+
+/* ==========================================
+   パッケージのグラデーション配色（構成アカウント色 → 下から上へ）
+   - 下端色（stops[0]）は「！」の点・ドーム・各種アクセントと共通
+   - 送信時は中央カード自体が「！」/「i」の棒になるため、そのままグラデーションが乗る
+   ========================================== */
+@property --g1 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --g2 {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+@property --gm {
+  syntax: '<color>';
+  inherits: true;
+  initial-value: transparent;
+}
+
+/* 2色（下端 --g1 → 上端 --g2）。単色パッケージは --g1 = --g2 */
+.phone-frame.is-colorful .card-item.has-gradient:not(.is-expanded) {
+  /* --gm は JS で求めた鮮やかな中間色（補色同士でも中央が濁らない） */
+  background: linear-gradient(
+      to top,
+      var(--g1, var(--card-accent)),
+      var(--gm, var(--card-accent)),
+      var(--g2, var(--card-accent))
+    )
+    border-box;
+  border-color: transparent;
+}
+
+/* 構成アカウントの追加・削除で色が変わるとき、色そのものを滑らかに遷移させる */
+.card-item.has-gradient {
+  transition:
+    --g1 0.7s cubic-bezier(0.33, 1, 0.68, 1),
+    --g2 0.7s cubic-bezier(0.33, 1, 0.68, 1),
+    --gm 0.7s cubic-bezier(0.33, 1, 0.68, 1),
+    border-color 0.5s ease;
+}
+
+.card-item.has-gradient.hero-resetting {
+  transition:
+    transform 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    border-width 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    --g1 0.7s cubic-bezier(0.33, 1, 0.68, 1),
+    --g2 0.7s cubic-bezier(0.33, 1, 0.68, 1),
+    --gm 0.7s cubic-bezier(0.33, 1, 0.68, 1);
+}
+
+/* 詳細展開時：上辺だけグラデーションの帯で配色を示す */
+.phone-frame.is-colorful .card-item.has-gradient.is-expanded:not(.is-add-card)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 6px;
+  background: linear-gradient(to right, var(--g1), var(--gm), var(--g2));
+  pointer-events: none;
+  z-index: 51;
+}
+
+/* 送信「！」着地時のレーダー波紋：1本目は下端色、2本目は終端色で交互に広がる */
+.phone-frame.is-colorful.has-active-gradient .bottom-circle.attached::after {
+  border-color: var(--active-accent-tip, var(--active-accent, var(--fg-color)));
+}
+
+/* 着地した点のハローも下端色 → 終端色へ呼吸するように */
+.phone-frame.is-colorful.has-active-gradient .bottom-circle.attached {
+  animation: dotGradientHaloPulse 2.6s ease-in-out infinite;
+}
+
+@keyframes dotGradientHaloPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0px color-mix(in srgb, var(--active-accent) 34%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 14px color-mix(in srgb, var(--active-accent-tip, var(--active-accent)) 30%, transparent);
+  }
+}
+
+/* 「i」回転後の上スワイプ誘導：終端色 → 下端色で棒の流れと揃える */
+.phone-frame.is-colorful.has-active-gradient .swipe-up-cue .swipe-up-chevron.is-top {
+  color: var(--active-accent-tip, var(--active-accent));
+}
+
+/* 相手確認モーダルのアバターもパッケージの配色に */
+.phone-frame.is-colorful.has-active-gradient .peer-confirm-avatar {
+  background: var(--active-gradient, var(--active-accent));
+}
+
+/* 受信時に降ってくる「！」：受信リンク群の色でグラデーション（点は下端色） */
+.receive-colored-exclamation.is-gradient .receive-colored-bar {
+  background: var(--rec-piece-gradient, var(--rec-piece-color));
+}
