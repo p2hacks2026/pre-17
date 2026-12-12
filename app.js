@@ -114,6 +114,41 @@ const modes = [
   }
 ];
 
+// ==========================================
+// データのローカル保存・復元（リロード後も編集内容を維持）
+// ==========================================
+const STORAGE_KEY = "mobile_wireframe_modes_v1";
+
+function saveModesToStorage() {
+  try {
+    const payload = {
+      nextAccountId,
+      accountItems: modes[0].items,
+      packageItems: modes[1].items
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch (e) {}
+}
+
+function loadModesFromStorage() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (typeof data.nextAccountId === "number") {
+      nextAccountId = data.nextAccountId;
+    }
+    if (Array.isArray(data.accountItems) && data.accountItems.length > 0) {
+      modes[0].items = data.accountItems;
+    }
+    if (Array.isArray(data.packageItems) && data.packageItems.length > 0) {
+      modes[1].items = data.packageItems;
+    }
+  } catch (e) {}
+}
+
+loadModesFromStorage();
+
 // 追加・削除後に番号ラベルを綺麗に振り直す
 function reindexModeLabels(modeIndex) {
   const mode = modes[modeIndex];
@@ -511,12 +546,15 @@ function buildCardDetailForm(card, cardIdx) {
   const form = document.createElement("div");
   form.className = "card-detail-form";
 
-  form.addEventListener("pointerdown", (e) => {
-    e.stopPropagation();
+  // フォーム内のタッチ・クリック操作が背面のスワイプ判定に奪われないようにする
+  ["pointerdown", "pointermove", "pointerup", "click", "touchstart"].forEach((evtName) => {
+    form.addEventListener(evtName, (e) => {
+      e.stopPropagation();
+    });
   });
 
   // ==========================================
-  // パターンA：アカウント詳細・新規追加フォーム
+  // パターンA：アカウント詳細・新規追加フォーム（URL / サービス名 / メモ）
   // ==========================================
   if (isAccountMode) {
     form.innerHTML = `
@@ -599,6 +637,8 @@ function buildCardDetailForm(card, cardIdx) {
           memo: rawMemo
         });
         reindexModeLabels(currentModeIndex);
+        saveModesToStorage();
+        playClickTick(1320);
         closeCardDetail(0, () => {
           buildWheelCards(currentModeIndex);
           renderAllCards(1);
@@ -608,6 +648,8 @@ function buildCardDetailForm(card, cardIdx) {
         item.title = rawTitle;
         item.url = rawUrl;
         item.memo = rawMemo;
+        saveModesToStorage();
+        playClickTick(1320);
         updateCenterTitle(true);
         closeCardDetail(0);
       }
@@ -625,13 +667,13 @@ function buildCardDetailForm(card, cardIdx) {
       if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
       const removedId = item.id;
       mode.items.splice(cardIdx, 1);
-      // 削除されたアカウントをパッケージ側の参照からも外す
       modes[1].items.forEach((pkg) => {
         if (Array.isArray(pkg.accountIds)) {
           pkg.accountIds = pkg.accountIds.filter((id) => id !== removedId);
         }
       });
       reindexModeLabels(currentModeIndex);
+      saveModesToStorage();
       closeCardDetail(0, () => {
         buildWheelCards(currentModeIndex);
         renderAllCards(1);
@@ -644,11 +686,11 @@ function buildCardDetailForm(card, cardIdx) {
   }
 
   // ==========================================
-  // パターンB：パッケージ詳細・新規追加（縦積みスタック）
+  // パターンB：パッケージ詳細・新規追加（ひとまず題名だけ編集・保存可能）
   // ==========================================
-  let workingAccountIds = isNew ? [] : [...(item.accountIds || [])];
+  const workingAccountIds = isNew ? [] : [...(item.accountIds || [])];
 
-form.innerHTML = `
+  form.innerHTML = `
     <div class="pkg-header-row">
       <div class="pkg-title-group">
         <label class="detail-field-label">パッケージ名</label>
@@ -670,15 +712,6 @@ form.innerHTML = `
 
     <div class="pkg-stack-wrapper">
       <div class="pkg-stack-list"></div>
-      <button type="button" class="pkg-add-trigger" aria-label="アカウントを追加">＋</button>
-
-      <div class="pkg-picker-drawer">
-        <div class="pkg-picker-header">
-          <span>アカウントを選択</span>
-          <button type="button" class="pkg-picker-close" aria-label="閉じる">×</button>
-        </div>
-        <div class="pkg-picker-list"></div>
-      </div>
     </div>
   `;
 
@@ -686,10 +719,6 @@ form.innerHTML = `
   const deleteBtn = form.querySelector(".delete-btn");
   const saveBtn = form.querySelector(".save-btn");
   const stackList = form.querySelector(".pkg-stack-list");
-  const addTrigger = form.querySelector(".pkg-add-trigger");
-  const pickerDrawer = form.querySelector(".pkg-picker-drawer");
-  const pickerClose = form.querySelector(".pkg-picker-close");
-  const pickerList = form.querySelector(".pkg-picker-list");
 
   titleInput.addEventListener("focus", () => { isDetailEditing = true; });
   titleInput.addEventListener("blur", () => {
@@ -698,16 +727,15 @@ form.innerHTML = `
     }, 100);
   });
 
-  // 登録済みアカウント一覧（＋以外）を取得
   const getAvailableAccounts = () => modes[0].items.filter((acc) => acc.label !== "+");
 
-  // 積み重ねリストを描画
+  // 登録済みアカウントの閲覧表示（中身編集は一旦ロック）
   function renderPackageStack() {
     stackList.innerHTML = "";
     const allAccounts = getAvailableAccounts();
 
     if (workingAccountIds.length === 0) {
-      stackList.innerHTML = `<div class="pkg-empty-hint">下の「＋」からアカウントを追加</div>`;
+      stackList.innerHTML = `<div class="pkg-empty-hint">パッケージ名を入力して保存</div>`;
       return;
     }
 
@@ -722,7 +750,6 @@ form.innerHTML = `
       const swatchColor = getAccountColorById(acc.id);
 
       row.innerHTML = `
-        <button type="button" class="pkg-item-remove" aria-label="外す">×</button>
         <div class="pkg-item-main">
           <div class="pkg-item-swatch" style="--swatch-color: ${swatchColor};"></div>
           <div class="pkg-item-texts">
@@ -733,78 +760,16 @@ form.innerHTML = `
         <div class="pkg-item-url">${urlText}</div>
       `;
 
-      row.querySelector(".pkg-item-remove").addEventListener("click", (e) => {
-        e.stopPropagation();
-        workingAccountIds = workingAccountIds.filter((id) => id !== accId);
-        playClickTick(950);
-        renderPackageStack();
-      });
-
       stackList.appendChild(row);
     });
   }
 
-  // アカウント選択ドロワーを描画
-  function renderAccountPicker() {
-    pickerList.innerHTML = "";
-    const allAccounts = getAvailableAccounts();
-
-    if (allAccounts.length === 0) {
-      pickerList.innerHTML = `<div class="pkg-empty-hint">追加できるアカウントがありません</div>`;
-      return;
-    }
-
-    allAccounts.forEach((acc) => {
-      const alreadyAdded = workingAccountIds.includes(acc.id);
-      const opt = document.createElement("button");
-      opt.type = "button";
-      opt.className = "pkg-picker-option" + (alreadyAdded ? " is-added" : "");
-      opt.disabled = alreadyAdded;
-
-      const subText = [acc.memo, acc.url].filter(Boolean).join(" / ") || "詳細なし";
-      opt.innerHTML = `
-        <div class="pkg-item-swatch" style="width:26px;height:26px;"></div>
-        <div class="pkg-picker-option-info">
-          <div class="pkg-picker-option-title">${escapeHtml(acc.title)}${alreadyAdded ? "（追加済み）" : ""}</div>
-          <div class="pkg-picker-option-sub">${escapeHtml(subText)}</div>
-        </div>
-      `;
-
-      opt.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (alreadyAdded) return;
-        workingAccountIds.push(acc.id);
-        playClickTick(1200);
-        pickerDrawer.classList.remove("open");
-        renderPackageStack();
-        // 一番下までスクロールして追加された項目を見せる
-        requestAnimationFrame(() => {
-          stackList.scrollTop = stackList.scrollHeight;
-        });
-      });
-
-      pickerList.appendChild(opt);
-    });
-  }
-
-  addTrigger.addEventListener("click", (e) => {
-    e.stopPropagation();
-    playClickTick(1100);
-    renderAccountPicker();
-    pickerDrawer.classList.add("open");
-  });
-
-  pickerClose.addEventListener("click", (e) => {
-    e.stopPropagation();
-    pickerDrawer.classList.remove("open");
-  });
-
-  // 保存（✓）ボタン
+  // 保存（✓）ボタン：パッケージ名のみ保存
   saveBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     let rawTitle = titleInput.value.trim();
 
-    if (isNew && !rawTitle && workingAccountIds.length === 0) {
+    if (isNew && !rawTitle) {
       closeCardDetail(0);
       return;
     }
@@ -818,6 +783,8 @@ form.innerHTML = `
         accountIds: workingAccountIds
       });
       reindexModeLabels(currentModeIndex);
+      saveModesToStorage();
+      playClickTick(1320);
       closeCardDetail(0, () => {
         buildWheelCards(currentModeIndex);
         renderAllCards(1);
@@ -825,7 +792,8 @@ form.innerHTML = `
       });
     } else {
       item.title = rawTitle;
-      item.accountIds = workingAccountIds;
+      saveModesToStorage();
+      playClickTick(1320);
       updateCenterTitle(true);
       closeCardDetail(0);
     }
@@ -844,6 +812,7 @@ form.innerHTML = `
     if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
     mode.items.splice(cardIdx, 1);
     reindexModeLabels(currentModeIndex);
+    saveModesToStorage();
     closeCardDetail(0, () => {
       buildWheelCards(currentModeIndex);
       renderAllCards(1);
@@ -979,6 +948,11 @@ detailBackdrop.addEventListener("pointerdown", (e) => {
   if (!isDetailOpen || isTransitioning) return;
   const card = cardElements[expandedCardIndex];
   if (!card) return;
+
+  // フォーム内の入力欄やボタンがタップされた場合は何もしない
+  if (e.target.closest("input, textarea, button, label")) {
+    return;
+  }
 
   const rect = card.getBoundingClientRect();
   const isInsideCard =
