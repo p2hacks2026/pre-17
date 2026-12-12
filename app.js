@@ -177,7 +177,7 @@ const MERGED_CIRCLE_BASE_BOTTOM = 130;
 const LANDED_CIRCLE_BOTTOM = 42;
 const TARGET_LANDED_LIFT_Y = MERGED_CIRCLE_BASE_BOTTOM - LANDED_CIRCLE_BOTTOM;
 
-let currentModeIndex = 0;
+let currentModeIndex = 1;
 let currentPos = 0;
 let cardElements = [];
 
@@ -1917,7 +1917,7 @@ modeSwitchBtns.forEach((btn) => {
 });
 
 // 初期描画
-buildWheelCards(0);
+buildWheelCards(1);
 renderAllCards(1);
 updateCenterTitle(true);
 
