@@ -72,8 +72,9 @@ function detectServiceNameFromUrl(rawUrl) {
   return "";
 }
 
-// 2つのモードのデータ（各アイテムに id / url / memo を保持）
-let nextAccountId = 5;
+// 2つのモードのデータ（実データのみ保持し、表示時に「+」スロットを自動補完して無限ループさせる）
+let nextAccountId = 1;
+const MIN_DIAL_SLOTS = 5;
 
 const modes = [
   {
@@ -85,13 +86,8 @@ const modes = [
     baseWidth: 68,
     baseHeight: 280,
     targetScaleX: 54 / 68,
-    items: [
-      { id: "acc-1", label: "1", title: "Instagram", url: "https://instagram.com/user_01", memo: "メイン・写真用" },
-      { id: "acc-2", label: "2", title: "Twitter", url: "https://x.com/user_01", memo: "日常つぶやき" },
-      { id: "acc-add", label: "+", title: "アカウントを追加", url: "", memo: "" },
-      { id: "acc-3", label: "3", title: "Discord", url: "https://discord.com/users/000", memo: "ゲーム・通話" },
-      { id: "acc-4", label: "4", title: "GitHub", url: "https://github.com/dev-user", memo: "開発ポートフォリオ" }
-    ],
+    items: [],
+    displayItems: [],
     savedPos: 0
   },
   {
@@ -103,13 +99,8 @@ const modes = [
     baseWidth: 148,
     baseHeight: 280,
     targetScaleX: 54 / 148,
-    items: [
-      { id: "pkg-1", label: "P1", title: "Work", accountIds: ["acc-4", "acc-2"] },
-      { id: "pkg-2", label: "P2", title: "SNS Set", accountIds: ["acc-1", "acc-2"] },
-      { id: "pkg-add", label: "+", title: "パッケージを追加", accountIds: [] },
-      { id: "pkg-3", label: "P3", title: "Private", accountIds: ["acc-1", "acc-3"] },
-      { id: "pkg-4", label: "P4", title: "Design", accountIds: ["acc-1"] }
-    ],
+    items: [],
+    displayItems: [],
     savedPos: 0
   }
 ];
@@ -117,7 +108,7 @@ const modes = [
 // ==========================================
 // データのローカル保存・復元（リロード後も編集内容を維持）
 // ==========================================
-const STORAGE_KEY = "mobile_wireframe_modes_v1";
+const STORAGE_KEY = "mobile_wireframe_modes_v2";
 
 function saveModesToStorage() {
   try {
@@ -138,26 +129,45 @@ function loadModesFromStorage() {
     if (typeof data.nextAccountId === "number") {
       nextAccountId = data.nextAccountId;
     }
-    if (Array.isArray(data.accountItems) && data.accountItems.length > 0) {
-      modes[0].items = data.accountItems;
+    if (Array.isArray(data.accountItems)) {
+      modes[0].items = data.accountItems.filter((it) => it && it.label !== "+");
     }
-    if (Array.isArray(data.packageItems) && data.packageItems.length > 0) {
-      modes[1].items = data.packageItems;
+    if (Array.isArray(data.packageItems)) {
+      modes[1].items = data.packageItems.filter((it) => it && it.label !== "+");
     }
   } catch (e) {}
 }
 
 loadModesFromStorage();
 
-// 追加・削除後に番号ラベルを綺麗に振り直す
+// 追加・削除後に番号ラベルを綺麗に振り直す（実データのみ対象）
 function reindexModeLabels(modeIndex) {
   const mode = modes[modeIndex];
   let seq = 1;
   mode.items.forEach((item) => {
-    if (item.label === "+") return;
     item.label = modeIndex === 0 ? String(seq) : `P${seq}`;
     seq++;
   });
+}
+
+// 実データ数に応じて「+」カードを自動調整し、最低5スロットの無限ループ用配列を生成する
+function syncDisplayItems(modeIndex) {
+  const mode = modes[modeIndex];
+  const realItems = mode.items.filter((item) => item && item.label !== "+");
+  mode.items = realItems;
+
+  const plusCount = Math.max(1, MIN_DIAL_SLOTS - realItems.length);
+  const addTitle = modeIndex === 0 ? "アカウントを追加" : "パッケージを追加";
+
+  const plusItems = Array.from({ length: plusCount }, (_, i) => ({
+    id: `${modeIndex === 0 ? "acc" : "pkg"}-add-${i}`,
+    label: "+",
+    title: addTitle,
+    isAddSlot: true
+  }));
+
+  mode.displayItems = [...realItems, ...plusItems];
+  return mode.displayItems;
 }
 
 // 定数：引っ張り変形 & 着地位置
@@ -296,26 +306,28 @@ const CARD_COLOR_PALETTE = [
 ];
 
 // モード内のインデックスからカードのアクセント色を取得
-function getItemAccentColor(modeIndex, itemIndex) {
+function getItemAccentColor(modeIndex, displayIndex) {
   const mode = modes[modeIndex];
-  const item = mode && mode.items[itemIndex];
+  const item = mode && mode.displayItems[displayIndex];
   if (!item || item.label === "+") {
     return { bg: "#e5e7eb", fg: "#111111" };
   }
-  return CARD_COLOR_PALETTE[itemIndex % CARD_COLOR_PALETTE.length];
+  return CARD_COLOR_PALETTE[displayIndex % CARD_COLOR_PALETTE.length];
 }
 
 // アカウントIDから固有色（#hex）を取得（パッケージ内スウォッチ用）
 function getAccountColorById(accId) {
   const idx = modes[0].items.findIndex((a) => a.id === accId);
   if (idx === -1) return "";
-  return getItemAccentColor(0, idx).bg;
+  return CARD_COLOR_PALETTE[idx % CARD_COLOR_PALETTE.length].bg;
 }
 
 function buildWheelCards(modeIndex) {
   dialWheel.innerHTML = "";
   const mode = modes[modeIndex];
-  cardElements = mode.items.map((item, idx) => {
+  const list = syncDisplayItems(modeIndex);
+
+  cardElements = list.map((item, idx) => {
     const card = document.createElement("div");
     card.className = "card-item" + (mode.cardClass ? " " + mode.cardClass : "");
     if (item.label === "+") card.classList.add("is-add-card");
@@ -372,7 +384,7 @@ function updateCenterTitle(immediate = false) {
   if (!centerTitle) return;
   const mode = modes[currentModeIndex];
   const centerIdx = getCenterCardIndex();
-  const item = mode.items[centerIdx];
+  const item = mode.displayItems[centerIdx];
   const nextTitle = item && item.title ? item.title : "";
 
   // アクティブカードの色と、自動判定した最適な文字色を同期
@@ -539,14 +551,16 @@ function buildCardDetailForm(card, cardIdx) {
   if (existing) existing.remove();
 
   const mode = modes[currentModeIndex];
-  const item = mode.items[cardIdx];
-  const isNew = item.label === "+";
+  const displayItem = mode.displayItems[cardIdx];
+  if (!displayItem) return;
+
+  const isNew = displayItem.label === "+";
+  const item = isNew ? displayItem : mode.items.find((it) => it.id === displayItem.id) || displayItem;
   const isAccountMode = currentModeIndex === 0;
 
   const form = document.createElement("div");
   form.className = "card-detail-form";
 
-  // フォーム内のタッチ・クリック操作が背面のスワイプ判定に奪われないようにする
   ["pointerdown", "pointermove", "pointerup", "click", "touchstart"].forEach((evtName) => {
     form.addEventListener(evtName, (e) => {
       e.stopPropagation();
@@ -629,7 +643,8 @@ function buildCardDetailForm(card, cardIdx) {
       if (!rawTitle) rawTitle = "Account";
 
       if (isNew) {
-        mode.items.splice(cardIdx, 0, {
+        const newIndex = mode.items.length;
+        mode.items.push({
           id: `acc-${nextAccountId++}`,
           label: "",
           title: rawTitle,
@@ -639,6 +654,12 @@ function buildCardDetailForm(card, cardIdx) {
         reindexModeLabels(currentModeIndex);
         saveModesToStorage();
         playClickTick(1320);
+
+        // 追加したばかりの新しいカードが中央に来るように位置を合わせる
+        currentPos = 1 - newIndex;
+        modes[currentModeIndex].savedPos = currentPos;
+        lastDetent = Math.round(currentPos);
+
         closeCardDetail(0, () => {
           buildWheelCards(currentModeIndex);
           renderAllCards(1);
@@ -666,7 +687,10 @@ function buildCardDetailForm(card, cardIdx) {
       }
       if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
       const removedId = item.id;
-      mode.items.splice(cardIdx, 1);
+      const realIdx = mode.items.findIndex((it) => it.id === removedId);
+      if (realIdx !== -1) {
+        mode.items.splice(realIdx, 1);
+      }
       modes[1].items.forEach((pkg) => {
         if (Array.isArray(pkg.accountIds)) {
           pkg.accountIds = pkg.accountIds.filter((id) => id !== removedId);
@@ -729,7 +753,6 @@ function buildCardDetailForm(card, cardIdx) {
 
   const getAvailableAccounts = () => modes[0].items.filter((acc) => acc.label !== "+");
 
-  // 登録済みアカウントの閲覧表示（中身編集は一旦ロック）
   function renderPackageStack() {
     stackList.innerHTML = "";
     const allAccounts = getAvailableAccounts();
@@ -764,7 +787,6 @@ function buildCardDetailForm(card, cardIdx) {
     });
   }
 
-  // 保存（✓）ボタン：パッケージ名のみ保存
   saveBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     let rawTitle = titleInput.value.trim();
@@ -776,7 +798,8 @@ function buildCardDetailForm(card, cardIdx) {
     if (!rawTitle) rawTitle = "Package";
 
     if (isNew) {
-      mode.items.splice(cardIdx, 0, {
+      const newIndex = mode.items.length;
+      mode.items.push({
         id: `pkg-${Date.now()}`,
         label: "",
         title: rawTitle,
@@ -785,6 +808,11 @@ function buildCardDetailForm(card, cardIdx) {
       reindexModeLabels(currentModeIndex);
       saveModesToStorage();
       playClickTick(1320);
+
+      currentPos = 1 - newIndex;
+      modes[currentModeIndex].savedPos = currentPos;
+      lastDetent = Math.round(currentPos);
+
       closeCardDetail(0, () => {
         buildWheelCards(currentModeIndex);
         renderAllCards(1);
@@ -799,7 +827,6 @@ function buildCardDetailForm(card, cardIdx) {
     }
   });
 
-  // 削除（ゴミ箱）ボタン
   let confirmDeleteTimer = null;
   deleteBtn.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -810,7 +837,10 @@ function buildCardDetailForm(card, cardIdx) {
       return;
     }
     if (confirmDeleteTimer) clearTimeout(confirmDeleteTimer);
-    mode.items.splice(cardIdx, 1);
+    const realIdx = mode.items.findIndex((it) => it.id === item.id);
+    if (realIdx !== -1) {
+      mode.items.splice(realIdx, 1);
+    }
     reindexModeLabels(currentModeIndex);
     saveModesToStorage();
     closeCardDetail(0, () => {
@@ -1384,7 +1414,6 @@ dialStage.addEventListener("pointermove", (e) => {
   const deltaX = e.clientX - startX;
   const deltaY = e.clientY - startY;
 
-  // 何もない空間にいるときは「上スワイプでホームへ戻る」のみ検知
   if (isEmptySpaceMode) {
     if (!dragAxis) {
       if (Math.hypot(deltaX, deltaY) < 8) return;
@@ -1399,17 +1428,15 @@ dialStage.addEventListener("pointermove", (e) => {
     if (Math.hypot(deltaX, deltaY) < 8) return;
 
     const centerIdx = getCenterCardIndex();
-    const centerItem = modes[currentModeIndex].items[centerIdx];
+    const centerItem = modes[currentModeIndex].displayItems[centerIdx];
     const isStoppedAtCenter = Math.abs(currentPos - Math.round(currentPos)) < 0.15;
 
-    if (deltaY < -Math.abs(deltaX) * 1.15 && isStoppedAtCenter && centerItem.label !== "+") {
-      // 上スワイプ → 送信（「！」引き上げ）
+    if (deltaY < -Math.abs(deltaX) * 1.15 && isStoppedAtCenter && centerItem && centerItem.label !== "+") {
       dragAxis = "vertical";
       activeCenterIndex = centerIdx;
       currentPos = Math.round(currentPos);
       bottomCircle.classList.add("pulling");
     } else if (deltaY > Math.abs(deltaX) * 1.15) {
-      // 下スワイプ → カード群とメニューを餅っと引っ込めて上の空間へ
       dragAxis = "vertical-down";
       const snapped = Math.round(currentPos);
       currentPos = snapped;
