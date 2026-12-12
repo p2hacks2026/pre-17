@@ -166,7 +166,6 @@ function isProximate(
     if (dist <= config.maxDistanceMeters) {
       return { ok: true, method: 'geo' };
     }
-    return { ok: false, method: 'none' };
   }
 
   if (a.networkKey && b.networkKey && a.networkKey === b.networkKey) {
@@ -376,6 +375,7 @@ export function createRelayServer(config: RelayServerConfig): RelayServer {
 
     self.tap = event;
     self.tapReceivedAtMs = nowMs;
+    self.expiresAtMs = nowMs + config.standbyTtlMs;
 
     function rolesCanMatch(roleA: Role, roleB: Role): boolean {
       if (roleA === 'exchange') {

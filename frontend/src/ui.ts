@@ -1,5 +1,5 @@
 /**
- * @fileoverview α-test フロントエンド UI モジュール（扇形ダイヤル＋インライン詳細展開＋ドームメニュー＋送受信演出）。
+ * @fileoverview フロントエンド UI モジュール（扇形ダイヤル＋インライン詳細展開＋ドームメニュー＋送受信演出）。
  *
  * 【責務】
  * - `origin/UI-kaka-eri` のデザイン・操作感・物理アニメーション・クリック音/振動を忠実に再現する
@@ -309,7 +309,6 @@ let baseBtns!: NodeListOf<HTMLButtonElement>;
 let colorBtns!: NodeListOf<HTMLButtonElement>;
 let historyTabBtns!: NodeListOf<HTMLButtonElement>;
 let domeHistoryList!: HTMLDivElement;
-let domeSettingsMeta!: HTMLDivElement;
 
 let peerConfirmModal!: HTMLDivElement;
 let peerConfirmKicker!: HTMLDivElement;
@@ -432,6 +431,8 @@ let currentReceivedLinks: SafeLink[] = [];
 let pendingLinkToOpen: SafeLink | null = null;
 let skipNativeConfirmOnce = false;
 let lastErrorCode: ErrorCode | null = null;
+let pendingStandbyTapContext: 'step1' | 'empty' | null = null;
+let pendingStandbyTapTimer: number | null = null;
 let onboardSelectedKeys: string[] = [];
 
 // テーマ・設定・履歴タブ状態
@@ -1005,7 +1006,6 @@ export function hydrateInitialData(
     renderAllCards(1);
     updateCenterTitle(true);
     renderHistoryView();
-    updateSettingsMeta();
   }
 }
 
@@ -1014,9 +1014,9 @@ export function hydrateInitialData(
 // ============================================================================
 
 function rebuildModesFromStore(focusItemId?: string): void {
-  const realAccountCards: DialCardItem[] = currentItems.map((it, idx) => ({
+  const realAccountCards: DialCardItem[] = currentItems.map((it) => ({
     id: it.id,
-    label: String(idx + 1),
+    label: '',
     title: it.label,
     isAddCard: false,
     url: it.value,
@@ -1034,9 +1034,9 @@ function rebuildModesFromStore(focusItemId?: string): void {
   }));
   modes[0].items = [...realAccountCards, ...accountPlusCards];
 
-  const realPackageCards: DialCardItem[] = currentTemplates.map((tpl, idx) => ({
+  const realPackageCards: DialCardItem[] = currentTemplates.map((tpl) => ({
     id: tpl.id,
-    label: `P${idx + 1}`,
+    label: '',
     title: tpl.name,
     isAddCard: false,
     accountIds: [...tpl.itemIds],
@@ -1178,10 +1178,12 @@ function buildWheelCards(modeIndex: 0 | 1): void {
       card.classList.add('is-dark-accent');
     }
 
-    const label = document.createElement('span');
-    label.className = 'card-label';
-    label.textContent = item.label;
-    card.appendChild(label);
+    if (item.label) {
+      const label = document.createElement('span');
+      label.className = 'card-label';
+      label.textContent = item.label;
+      card.appendChild(label);
+    }
 
     if (modeIndex === 1 && !item.isAddCard && item.accountIds && item.accountIds.length > 0) {
       const dotsWrap = document.createElement('div');
@@ -2342,8 +2344,67 @@ function startBackendStandbyForCard(heroIdx: number): void {
   }
 }
 
+function clearPendingStandbyTap(): void {
+  pendingStandbyTapContext = null;
+  if (pendingStandbyTapTimer !== null) {
+    window.clearInterval(pendingStandbyTapTimer);
+    pendingStandbyTapTimer = null;
+  }
+}
+
+function isStandbyContextActive(context: 'step1' | 'empty'): boolean {
+  if (isPeerConfirmOpen || isErrorOverlayOpen || isWaitingPeer || isIncomingDropping) {
+    return false;
+  }
+  return context === 'step1' ? isSendingStep1 : isEmptySpaceMode;
+}
+
+function flushPendingStandbyTap(): void {
+  const ctx = pendingStandbyTapContext;
+  if (!ctx) return;
+  if (!isStandbyContextActive(ctx)) {
+    clearPendingStandbyTap();
+    return;
+  }
+  if (manualTapTrigger && manualTapTrigger()) {
+    clearPendingStandbyTap();
+  }
+}
+
+function fireStandbyTapMatch(context: 'step1' | 'empty'): void {
+  if (!isStandbyContextActive(context)) return;
+
+  clearPendingStandbyTap();
+  phoneFrame.classList.add('is-connecting');
+  playClickTick(1260);
+
+  const fired = manualTapTrigger ? manualTapTrigger() : false;
+  if (fired) {
+    return;
+  }
+
+  // WebSocket 待機登録が完了直前の場合は、準備完了まで短間隔で自動再送する
+  pendingStandbyTapContext = context;
+  const startedAt = performance.now();
+  pendingStandbyTapTimer = window.setInterval(() => {
+    if (!isStandbyContextActive(context)) {
+      clearPendingStandbyTap();
+      return;
+    }
+    if (manualTapTrigger && manualTapTrigger()) {
+      clearPendingStandbyTap();
+      return;
+    }
+    if (performance.now() - startedAt > 3500) {
+      clearPendingStandbyTap();
+      phoneFrame.classList.remove('is-connecting');
+    }
+  }, 140);
+}
+
 function resetFromSendingStep1(notifyBackendCancel = false): void {
   if (!isSendingStep1 || isTransitioning) return;
+  clearPendingStandbyTap();
   isTransitioning = true;
   isLocalExitAnimating = true;
   isSendingStep1 = false;
@@ -2708,6 +2769,7 @@ function cancelFromSendingStep2(notifyBackendCancel = false): void {
 }
 
 function restoreHomeFromTransferVisuals(animateCardsIn: boolean): void {
+  clearPendingStandbyTap();
   clearSendCompleteTimers();
   closePeerConfirmModal();
   closeActionConfirmModal();
@@ -2734,6 +2796,7 @@ function restoreHomeFromTransferVisuals(animateCardsIn: boolean): void {
     'is-connecting',
     'is-launching',
     'is-waiting-peer',
+    'is-receiving-drop',
     'is-empty-space',
     'receiving-ready',
     'menu-open',
@@ -2948,11 +3011,12 @@ function cancelPullDownToHome(): void {
 }
 
 function returnFromEmptySpaceToHome(notifyBackendCancel = false): void {
+  clearPendingStandbyTap();
   isTransitioning = true;
   isLocalExitAnimating = true;
   isEmptySpaceMode = false;
   isWaitingPeer = false;
-  phoneFrame.classList.remove('receiving-ready', 'is-connecting', 'is-waiting-peer');
+  phoneFrame.classList.remove('receiving-ready', 'is-connecting', 'is-waiting-peer', 'is-receiving-drop');
   updateStageHint();
   resetIncomingExclamation(true);
   playClickTick(1080);
@@ -3269,6 +3333,7 @@ function updateStageHint(): void {
 }
 
 function openPeerConfirmModal(session: Session): void {
+  clearPendingStandbyTap();
   isPeerConfirmOpen = true;
   phoneFrame.classList.remove('is-connecting');
   updateStageHint();
@@ -3418,6 +3483,7 @@ function closeReceivedLinksOverlayVisual(): void {
 }
 
 function openErrorOverlay(message: string, errorCode?: ErrorCode): void {
+  clearPendingStandbyTap();
   isErrorOverlayOpen = true;
   lastErrorCode = errorCode ?? null;
   phoneFrame.classList.remove('is-connecting');
@@ -3596,7 +3662,6 @@ function completeOnboarding(): void {
   buildWheelCards(currentModeIndex);
   renderAllCards(1);
   updateCenterTitle(true);
-  updateSettingsMeta();
   showMiniToast('「マイSNS」を作成しました！各URLはアカウント側で編集できます', 3400);
 }
 
@@ -3611,6 +3676,7 @@ function handleIncomingLinksPresentation(links: SafeLink[]): void {
     'is-waiting-peer',
     'receiving-ready',
   );
+  phoneFrame.classList.add('is-receiving-drop');
   exclamationHitZone.classList.remove('active', 'is-step2');
   swipeUpCue.classList.remove('show');
   closePeerConfirmModal();
@@ -4037,11 +4103,6 @@ function renderHistoryView(): void {
   });
 }
 
-function updateSettingsMeta(): void {
-  if (!domeSettingsMeta) return;
-  domeSettingsMeta.textContent = `アカウント ${currentItems.length}件 / パッケージ ${currentTemplates.length}件`;
-}
-
 function copyProfileTransferLink(): void {
   const payload: SharedProfilePayload = {
     v: 1,
@@ -4090,8 +4151,6 @@ function mountUi(): void {
 
   appRoot.innerHTML = `
     <div class="phone-frame is-colorful">
-      <div class="alpha-badge" aria-hidden="true">α-test</div>
-
       <!-- アプリ内ブラウザ警告バナー（LINE / Instagram 等） -->
       <div id="in-app-banner" class="in-app-banner" role="region" aria-label="ブラウザ案内">
         <span class="in-app-banner-text">Safari / Chrome で開くと安定して動作します</span>
@@ -4167,14 +4226,6 @@ function mountUi(): void {
             </div>
             <div class="dome-subview-body">
               <div class="dome-settings-list">
-                <div class="dome-settings-row">
-                  <div class="dome-settings-label-wrap">
-                    <div class="dome-settings-label">バージョン</div>
-                    <div id="dome-settings-meta" class="dome-settings-desc"></div>
-                  </div>
-                  <div class="dome-settings-value">α-test</div>
-                </div>
-
                 <div class="dome-settings-row">
                   <div class="dome-settings-label-wrap">
                     <div class="dome-settings-label">効果音・振動</div>
@@ -4421,7 +4472,6 @@ function mountUi(): void {
   colorBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-color]');
   historyTabBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-history-tab]');
   domeHistoryList = document.getElementById('dome-history-list') as HTMLDivElement;
-  domeSettingsMeta = document.getElementById('dome-settings-meta') as HTMLDivElement;
   settingsSoundBtn = document.getElementById('settings-sound-btn') as HTMLButtonElement;
   stageHintText = document.getElementById('stage-hint-text') as HTMLDivElement;
   waitingPeerCancelBtn = document.getElementById('waiting-peer-cancel') as HTMLButtonElement;
@@ -4486,7 +4536,6 @@ function mountUi(): void {
   renderAllCards(1);
   updateCenterTitle(true);
   renderHistoryView();
-  updateSettingsMeta();
   updateStageHint();
 
   if (isInAppBrowser()) {
@@ -4678,18 +4727,8 @@ function attachEventListeners(): void {
       }
 
       // スワイプせずにタップした場合 → 本物の同時押しマッチングイベントを発火
-      if (Math.abs(excDeltaY) < 12 && !isPeerConfirmOpen && !isErrorOverlayOpen) {
-        phoneFrame.classList.add('is-connecting');
-        playClickTick(1260);
-        const fired = manualTapTrigger ? manualTapTrigger() : false;
-        if (!fired) {
-          // 待機完了直前だった場合は少し待って再試行
-          window.setTimeout(() => {
-            if (isSendingStep1 && !isPeerConfirmOpen) {
-              manualTapTrigger?.();
-            }
-          }, 260);
-        }
+      if (e.type === 'pointerup' && Math.abs(excDeltaY) < 24 && !isPeerConfirmOpen && !isErrorOverlayOpen) {
+        fireStandbyTapMatch('step1');
       }
       return;
     }
@@ -4893,6 +4932,16 @@ function attachEventListeners(): void {
       dragAxis = null;
       if (finishedEmptyAxis === 'empty-return-up' && deltaY <= -45) {
         returnFromEmptySpaceToHome(true);
+      } else if (!finishedEmptyAxis && e.type === 'pointerup' && Math.abs(deltaY) < 24) {
+        // 下部の受信丸付近をわずかに外してタップした場合もマッチングを発火する
+        const dotRect = receiveExcDotEl.getBoundingClientRect();
+        if (dotRect.width > 0) {
+          const cx = dotRect.left + dotRect.width / 2;
+          const cy = dotRect.top + dotRect.height / 2;
+          if (Math.hypot(e.clientX - cx, e.clientY - cy) <= 72) {
+            fireStandbyTapMatch('empty');
+          }
+        }
       }
       return;
     }
@@ -5133,8 +5182,6 @@ function attachEventListeners(): void {
       playClickTick(1140);
       if (target === 'history') {
         boundHandlers?.onOpenHistory();
-      } else if (target === 'settings') {
-        updateSettingsMeta();
       }
       switchDomeView(`dome-view-${target}`);
     });
@@ -5267,24 +5314,39 @@ function attachEventListeners(): void {
   });
 
   // 8. 受信待機（空空間）の丸タップ → 本物の同時押しマッチング発火
-  receiveExcDotEl.addEventListener('pointerdown', (e) => {
-    e.stopPropagation();
-  });
+  let recvDotPointerId: number | null = null;
+  let recvDotStartX = 0;
+  let recvDotStartY = 0;
 
-  receiveExcDotEl.addEventListener('click', (e) => {
+  receiveExcDotEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
     if (!isEmptySpaceMode || isTransitioning || isPeerConfirmOpen || isIncomingDropping || isErrorOverlayOpen || isWaitingPeer) {
       return;
     }
-    phoneFrame.classList.add('is-connecting');
-    playClickTick(1260);
-    const fired = manualTapTrigger ? manualTapTrigger() : false;
-    if (!fired) {
-      window.setTimeout(() => {
-        if (isEmptySpaceMode && !isPeerConfirmOpen && !isWaitingPeer) {
-          manualTapTrigger?.();
-        }
-      }, 260);
+    recvDotPointerId = e.pointerId;
+    recvDotStartX = e.clientX;
+    recvDotStartY = e.clientY;
+    receiveExcDotEl.setPointerCapture(e.pointerId);
+  });
+
+  receiveExcDotEl.addEventListener('pointerup', (e) => {
+    e.stopPropagation();
+    if (e.pointerId !== recvDotPointerId) return;
+    recvDotPointerId = null;
+    if (receiveExcDotEl.hasPointerCapture(e.pointerId)) {
+      receiveExcDotEl.releasePointerCapture(e.pointerId);
+    }
+    if (Math.hypot(e.clientX - recvDotStartX, e.clientY - recvDotStartY) < 24) {
+      fireStandbyTapMatch('empty');
+    }
+  });
+
+  receiveExcDotEl.addEventListener('pointercancel', (e) => {
+    e.stopPropagation();
+    if (e.pointerId !== recvDotPointerId) return;
+    recvDotPointerId = null;
+    if (receiveExcDotEl.hasPointerCapture(e.pointerId)) {
+      receiveExcDotEl.releasePointerCapture(e.pointerId);
     }
   });
 
@@ -5311,9 +5373,11 @@ function attachEventListeners(): void {
 
     if (isReceiveOnly) {
       // 受信専用：確認直後に空の応答を送信して相手からのペイロードを受理する
+      isSendingStep1 = false;
       isWaitingPeer = true;
       phoneFrame.classList.remove('sending-step1', 'is-receive-standby', 'receiving-ready', 'is-connecting');
       exclamationHitZone.classList.remove('active');
+      bottomSwipeZone.classList.add('hidden');
       if (receiveEmptyExcEl) {
         receiveEmptyExcEl.style.transition = 'opacity 0.45s ease-out';
         receiveEmptyExcEl.style.opacity = '0';
@@ -5475,6 +5539,7 @@ export function showHome(): void {
     isErrorOverlayOpen ||
     isIncomingDropping ||
     phoneFrame.classList.contains('is-waiting-peer') ||
+    phoneFrame.classList.contains('is-receiving-drop') ||
     phoneFrame.classList.contains('is-launching');
 
   restoreHomeFromTransferVisuals(wasInTransferOrOverlay);
@@ -5497,6 +5562,7 @@ export function showReadyToExchange(): void {
     pullProgress = 0.9;
     dropAndLandAtBottom(centerIdx, false);
   }
+  flushPendingStandbyTap();
 }
 
 export function showReadyToSend(): void {
@@ -5508,12 +5574,14 @@ export function showWaitingReceive(): void {
   if (!mounted) return;
   if (isSendingStep1) {
     phoneFrame.classList.add('is-receive-standby');
+    flushPendingStandbyTap();
     return;
   }
   if (!isEmptySpaceMode && !isTransitioning) {
     emptyPullProgress = 0.85;
     completePullDownToEmptySpace();
   }
+  flushPendingStandbyTap();
 }
 
 export function showMatchConfirm(session: Session): void {
@@ -5558,7 +5626,6 @@ export function showEditor(items: ContactItem[], templates: Template[]): void {
 
   currentItems = items.map((it) => ({ ...it }));
   currentTemplates = templates.map((tpl) => ({ ...tpl, itemIds: [...tpl.itemIds] }));
-  updateSettingsMeta();
 
   if (isBulkSavingOnboarding) {
     return;

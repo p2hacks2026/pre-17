@@ -1,9 +1,9 @@
 /**
- * @fileoverview クライアント側エントリポイント（α-test 版：本実装バックエンド＋扇形ダイヤル新UI起動）。
+ * @fileoverview クライアント側エントリポイント（本実装バックエンド＋扇形ダイヤル新UI起動）。
  *
  * 【責務】
  * - `{ ...stub, ...real }` の形式で、全モジュール（`link` / `store` / `sensor` / `net`）を本実装で合成する
- * - α-test 用 UI（`uiAlpha`）と手動接触トリガーを接続して `app.startApp()` を起動する
+ * - フロントエンド UI（`uiAlpha`）と手動接触トリガーを接続して `app.startApp()` を起動する
  */
 
 import './dial.css';

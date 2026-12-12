@@ -84,7 +84,7 @@ export function createApp(deps: AppDependencies): AppController {
   let currentRole: Role | null = null;
   let pendingPayload: SharePayload | null = null;
   let activeSession: Session | null = null;
-  let isProcessingTap = false;
+  let tapAttemptSeq = 0;
   let awaitingConfirm = false;
   let bufferedReceiveRaw: unknown = undefined;
   let hasBufferedReceive = false;
@@ -96,7 +96,7 @@ export function createApp(deps: AppDependencies): AppController {
     currentRole = null;
     pendingPayload = null;
     activeSession = null;
-    isProcessingTap = false;
+    tapAttemptSeq += 1;
     awaitingConfirm = false;
     bufferedReceiveRaw = undefined;
     hasBufferedReceive = false;
@@ -136,10 +136,10 @@ export function createApp(deps: AppDependencies): AppController {
       return;
     }
 
-    ui.showWaitingReceive();
     sensor.startTapDetection((event) => {
       void handleTap(event);
     });
+    ui.showWaitingReceive();
   }
 
   async function onRequestSensorPermission(): Promise<boolean> {
@@ -186,14 +186,14 @@ export function createApp(deps: AppDependencies): AppController {
       return;
     }
 
+    sensor.startTapDetection((event) => {
+      void handleTap(event);
+    });
     if (targetRole === 'exchange') {
       ui.showReadyToExchange();
     } else {
       ui.showReadyToSend();
     }
-    sensor.startTapDetection((event) => {
-      void handleTap(event);
-    });
   }
 
   function processReceivedPayload(raw: unknown): void {
@@ -243,7 +243,6 @@ export function createApp(deps: AppDependencies): AppController {
     if (session.role === 'exchange' || session.role === 'sender') {
       const payloadToSend = pendingPayload;
       if (!payloadToSend) {
-        isProcessingTap = false;
         ui.showError('SEND_FAILED');
         return;
       }
@@ -254,7 +253,6 @@ export function createApp(deps: AppDependencies): AppController {
       }
 
       const sendResult = await net.sendPayload(session, payloadToSend);
-      isProcessingTap = false;
 
       if (!sendResult.ok) {
         ui.showError(sendResult.error);
@@ -283,7 +281,6 @@ export function createApp(deps: AppDependencies): AppController {
     sensor.stopTapDetection();
     const emptyPayload: SharePayload = { version: 1, items: [] };
     const sendResult = await net.sendPayload(session, emptyPayload);
-    isProcessingTap = false;
 
     if (!sendResult.ok && !hasBufferedReceive && !exchangeReceiveDone) {
       ui.showError(sendResult.error);
@@ -307,14 +304,16 @@ export function createApp(deps: AppDependencies): AppController {
   }
 
   async function handleTap(event: TapEvent): Promise<void> {
-    if (isProcessingTap || awaitingConfirm) {
+    if (awaitingConfirm || activeSession !== null) {
       return;
     }
-    isProcessingTap = true;
+    const attemptId = ++tapAttemptSeq;
 
     const matchResult = await net.notifyTapAndMatch(event);
+    if (attemptId !== tapAttemptSeq) {
+      return;
+    }
     if (!matchResult.ok) {
-      isProcessingTap = false;
       ui.showError(matchResult.error);
       return;
     }
@@ -325,7 +324,6 @@ export function createApp(deps: AppDependencies): AppController {
     // 確認画面フックを持つ UI では、セッションを維持したままユーザーの確認→送信操作を待つ
     if (ui.showMatchConfirm) {
       sensor.stopTapDetection();
-      isProcessingTap = false;
       awaitingConfirm = true;
       ui.showMatchConfirm(session);
       return;
