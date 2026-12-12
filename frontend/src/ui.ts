@@ -1,11 +1,9 @@
 /**
- * @fileoverview β-test フロントエンド UI（v2 ばね物理・SVG 演出＋バックエンド統合）。
+ * @fileoverview α-test フロントエンド UI モジュール（扇形ダイヤル＋インライン詳細展開＋ドームメニュー＋送受信演出）。
  *
  * 【責務】
- * - `ｖ２.html` の `Sp` ばね物理演算・`playClickTick`・追加順パレットカラー・扇形ダイヤル・下部ドーム展開・
- *   SVG 状態遷移（`pull` / `link` / `waitSend` / `waitRecv` / `ok` / `confirm` / `fly` / `recv` / `fail` / `edit`）を再現する
- * - 初回アクセス時の主要SNS選択オンボーディングおよび起動モード制御を提供する
- * - すべてのデータ操作・送受信・センサー許可は `bindHandlers(handlers)` 経由でバックエンドへ委譲する
+ * - `origin/UI-kaka-eri` のデザイン・操作感・物理アニメーション・クリック音/振動を忠実に再現する
+ * - すべてのデータ保存・読込・通信・検証を `bindHandlers(handlers)` 経由でバックエンドへ委譲する
  *
  * 【疎結合ルール（厳守）】
  * - `app.ts` / `net.ts` / `sensor.ts` / `store.ts` / `link.ts` を一切 import しない。
@@ -19,126 +17,11 @@ import type {
   Session,
   Template,
 } from '../../backend/shared/types';
-import type { UiHandlers, UiModule } from '../../backend/client/src/contracts';
+import type { SaveItemInput, UiHandlers, UiModule } from '../../backend/client/src/contracts';
 
-type ScreenId =
-  | 's-ring'
-  | 's-wait'
-  | 's-ok'
-  | 's-fail'
-  | 's-confirm'
-  | 's-recv'
-  | 's-fly'
-  | 's-edit';
-
-type FlowStepName =
-  | 'home'
-  | 'pull'
-  | 'link'
-  | 'waitSend'
-  | 'waitRecv'
-  | 'ok'
-  | 'confirm'
-  | 'fly'
-  | 'recv'
-  | 'fail'
-  | 'edit';
-
-interface BrandColorInput {
-  key?: string;
-  service?: string;
-  value?: string;
-  domain?: string;
-  label?: string;
-}
-
-interface BrandColorSpec {
-  id: string;
-  hue: number;
-  primary: string;
-  primaryDark: string;
-  cardBg?: string;
-  cardBgDark?: string;
-  stopA: string;
-  stopB: string;
-  stopADark: string;
-  stopBDark: string;
-  fg: string;
-  fgDark: string;
-  needsDarkBorder?: boolean;
-}
-
-interface DialItemEntry {
-  kind: 'single' | 'package' | 'plus';
-  id: string;
-  label: string;
-  title: string;
-  subtitle: string;
-  hue: number | null;
-  brand: BrandColorSpec | null;
-  innerHues: [number, number] | null;
-  innerBrands: [BrandColorSpec | null, BrandColorSpec | null] | null;
-  itemIds: string[];
-  items: ContactItem[];
-  contactItem?: ContactItem;
-  template?: Template;
-}
-
-interface ModeConfig {
-  name: string;
-  slotWidth: number;
-  tiltStep: number;
-  dropStep: number;
-  cardClass: string;
-  savedPos: number;
-  items: DialItemEntry[];
-}
-
-interface ActiveTransferContext {
-  title: string;
-  items: ContactItem[];
-  isReceiveOnly: boolean;
-  origin: 'pull' | 'dome';
-}
-
-interface PullDragState {
-  y0: number;
-  yPrev: number;
-  tPrev: number;
-  v: number;
-  dot: boolean;
-  far: boolean;
-}
-
-interface FlyDragState {
-  off: number;
-  yPrev: number;
-  tPrev: number;
-  v: number;
-}
-
-interface PhoneDownState {
-  step: FlowStepName;
-  px?: number;
-  py?: number;
-  mv?: number;
-}
-
-interface EditContext {
-  modeIndex: number;
-  itemIndex: number;
-  forceNewCard?: boolean;
-}
-
-interface OnboardingSnsPreset {
-  key: string;
-  displayName: string;
-  itemLabel: string;
-  subLabel: string;
-  type: ContactItem['type'];
-  service?: string;
-  defaultUrl: string;
-}
+// ============================================================================
+// 公開型・ユーティリティ（main.ts の引き継ぎ復元・手動タップ連携用）
+// ============================================================================
 
 export interface SharedProfilePayload {
   v: 1;
@@ -155,145 +38,178 @@ export interface SharedProfilePayload {
   }>;
 }
 
-type ThemeBase = 'white' | 'black';
-type ThemeTone = 'color' | 'mono';
-type ThemeModeKey = 'white-color' | 'white-mono' | 'black-color' | 'black-mono';
-type MenuView = 'history' | 'settings';
-
-interface ThemeModeSpec {
-  key: ThemeModeKey;
-  base: ThemeBase;
-  tone: ThemeTone;
+interface DialCardItem {
+  id: string;
   label: string;
-  shortLabel: string;
+  title: string;
+  isAddCard: boolean;
+  url?: string;
+  memo?: string;
+  contactType?: ContactItem['type'];
+  accountIds?: string[];
 }
 
-const SVG_NS = 'http://www.w3.org/2000/svg';
-const GX = 180;
-const GY = 380;
-const FLOOR = 712;
-const PMAX = 225;
-const REST = 700;
-const MH = 580;
-const EMPTY_HUE = 255;
+interface DialModeConfig {
+  name: string;
+  slotWidth: number;
+  tiltStep: number;
+  dropStep: number;
+  cardClass: string;
+  baseWidth: number;
+  baseHeight: number;
+  targetScaleX: number;
+  items: DialCardItem[];
+  savedPos: number;
+}
 
-const ONBOARDED_KEY = 'bump_share:onboarded:v1';
-const THEME_STORAGE_KEY = 'bump_share:theme:v1';
-const ADMIN_MODE_STORAGE_KEY = 'bump_share:admin_mode:v1';
-const CARD_HUE_PALETTE = [215, 150, 35, 330] as const;
+interface SentHistoryRecord {
+  id: string;
+  sentAt: string;
+  title: string;
+  links: Array<{ label: string; value: string; color: string }>;
+}
 
-const THEME_MODES: readonly ThemeModeSpec[] = [
-  {
-    key: 'white-color',
-    base: 'white',
-    tone: 'color',
-    label: 'ホワイト × カラー',
-    shortLabel: 'ホワイト・カラー',
-  },
-  {
-    key: 'white-mono',
-    base: 'white',
-    tone: 'mono',
-    label: 'ホワイト × モノクロ',
-    shortLabel: 'ホワイト・モノクロ',
-  },
-  {
-    key: 'black-color',
-    base: 'black',
-    tone: 'color',
-    label: 'ブラック × カラー',
-    shortLabel: 'ブラック・カラー',
-  },
-  {
-    key: 'black-mono',
-    base: 'black',
-    tone: 'mono',
-    label: 'ブラック × モノクロ',
-    shortLabel: 'ブラック・モノクロ',
-  },
-];
+interface ActiveTransferContext {
+  kind: 'account' | 'package' | 'receiver';
+  title: string;
+  itemIds: string[];
+  templateIds?: string[];
+  isReceiveOnly: boolean;
+  accentColor: string;
+}
 
-const ONBOARDING_SNS_PRESETS: readonly OnboardingSnsPreset[] = [
-  {
-    key: 'x',
-    displayName: 'X (Twitter)',
-    itemLabel: 'X',
-    subLabel: 'x.com',
-    type: 'sns',
-    service: 'x',
-    defaultUrl: 'https://x.com/',
-  },
+interface ActiveDetailSession {
+  isNew: boolean;
+  hasChanges: () => boolean;
+  save: () => void;
+}
+
+interface ActionConfirmOptions {
+  kicker?: string;
+  title?: string;
+  sub?: string;
+  cancelText?: string;
+  okText?: string;
+  isDanger?: boolean;
+  onOk?: (() => void) | null;
+  onCancel?: (() => void) | null;
+}
+
+// ============================================================================
+// 定数・辞書
+// ============================================================================
+
+const MEMOS_STORAGE_KEY = 'alpha_test:memos:v1';
+const THEME_STORAGE_KEY = 'alpha_test:theme:v1';
+const ADMIN_STORAGE_KEY = 'alpha_test:admin:v1';
+const SOUND_STORAGE_KEY = 'alpha_test:sound:v1';
+const ONBOARDED_STORAGE_KEY = 'alpha_test:onboarded:v1';
+const SENT_HISTORY_STORAGE_KEY = 'alpha_test:sent_history:v1';
+const MAX_SENT_HISTORY = 30;
+
+interface OnboardingSnsPreset {
+  key: string;
+  displayName: string;
+  subLabel: string;
+  type: ContactItem['type'];
+  service?: string;
+  itemLabel: string;
+  defaultUrl: string;
+  color: string;
+}
+
+const ONBOARDING_SNS_PRESETS: ReadonlyArray<OnboardingSnsPreset> = [
   {
     key: 'instagram',
     displayName: 'Instagram',
-    itemLabel: 'Instagram',
     subLabel: 'instagram.com',
     type: 'sns',
     service: 'instagram',
-    defaultUrl: 'https://www.instagram.com/',
+    itemLabel: 'Instagram',
+    defaultUrl: 'https://instagram.com/your_id',
+    color: '#e1306c',
+  },
+  {
+    key: 'x',
+    displayName: 'X',
+    subLabel: 'x.com',
+    type: 'sns',
+    service: 'x',
+    itemLabel: 'X',
+    defaultUrl: 'https://x.com/your_id',
+    color: '#1d9bf0',
   },
   {
     key: 'line',
     displayName: 'LINE',
-    itemLabel: 'LINE',
     subLabel: 'line.me',
     type: 'sns',
     service: 'line',
-    defaultUrl: 'https://line.me/',
-  },
-  {
-    key: 'discord',
-    displayName: 'Discord',
-    itemLabel: 'Discord',
-    subLabel: 'discord.com',
-    type: 'sns',
-    service: 'discord',
-    defaultUrl: 'https://discord.com/users/',
+    itemLabel: 'LINE',
+    defaultUrl: 'https://line.me/ti/p/your_id',
+    color: '#06c755',
   },
   {
     key: 'github',
     displayName: 'GitHub',
-    itemLabel: 'GitHub',
     subLabel: 'github.com',
     type: 'sns',
     service: 'github',
-    defaultUrl: 'https://github.com/',
+    itemLabel: 'GitHub',
+    defaultUrl: 'https://github.com/your_id',
+    color: '#24292f',
   },
   {
-    key: 'tiktok',
-    displayName: 'TikTok',
-    itemLabel: 'TikTok',
-    subLabel: 'tiktok.com',
-    type: 'sns',
-    service: 'tiktok',
-    defaultUrl: 'https://www.tiktok.com/',
+    key: 'discord',
+    displayName: 'Discord',
+    subLabel: 'discord.com',
+    type: 'url',
+    itemLabel: 'Discord',
+    defaultUrl: 'https://discord.com/users/your_id',
+    color: '#5865f2',
   },
   {
     key: 'youtube',
     displayName: 'YouTube',
-    itemLabel: 'YouTube',
     subLabel: 'youtube.com',
     type: 'sns',
     service: 'youtube',
-    defaultUrl: 'https://www.youtube.com/',
+    itemLabel: 'YouTube',
+    defaultUrl: 'https://www.youtube.com/@your_id',
+    color: '#ff0000',
   },
   {
-    key: 'bereal',
-    displayName: 'BeReal',
-    itemLabel: 'BeReal',
-    subLabel: 'bere.al',
+    key: 'tiktok',
+    displayName: 'TikTok',
+    subLabel: 'tiktok.com',
     type: 'sns',
-    defaultUrl: 'https://bere.al/',
+    service: 'tiktok',
+    itemLabel: 'TikTok',
+    defaultUrl: 'https://www.tiktok.com/@your_id',
+    color: '#111111',
   },
   {
-    key: 'web',
-    displayName: 'Webサイト',
-    itemLabel: 'Webサイト',
-    subLabel: 'ポートフォリオ等',
-    type: 'url',
-    defaultUrl: 'https://example.com/',
+    key: 'linkedin',
+    displayName: 'LinkedIn',
+    subLabel: 'linkedin.com',
+    type: 'sns',
+    service: 'linkedin',
+    itemLabel: 'LinkedIn',
+    defaultUrl: 'https://www.linkedin.com/in/your_id',
+    color: '#0a66c2',
   },
 ];
+
+const QUICK_SNS_CHIPS: ReadonlyArray<{ label: string; prefix: string; color: string }> = [
+  { label: 'Instagram', prefix: 'https://instagram.com/', color: '#e1306c' },
+  { label: 'X', prefix: 'https://x.com/', color: '#1d9bf0' },
+  { label: 'LINE', prefix: 'https://line.me/ti/p/', color: '#06c755' },
+  { label: 'GitHub', prefix: 'https://github.com/', color: '#24292f' },
+  { label: 'YouTube', prefix: 'https://www.youtube.com/@', color: '#ff0000' },
+  { label: 'TikTok', prefix: 'https://www.tiktok.com/@', color: '#111111' },
+];
+
+const VALID_CONTACT_TYPES = new Set<ContactItem['type']>(['sns', 'phone', 'email', 'url']);
 
 const VERIFY_EMOJIS = [
   '🦊', '🐳', '🦉', '🦄', '🐙', '🐝', '🦋', '🐢',
@@ -303,392 +219,355 @@ const VERIFY_EMOJIS = [
 
 const ERROR_MESSAGES: Record<ErrorCode, string> = {
   INVALID_LINK: 'リンク形式が不正です（https://, tel:, mailto:）',
-  PERMISSION_DENIED: 'センサー許可が拒否されました。中央タップでも照合できます。',
+  PERMISSION_DENIED: 'センサー許可が拒否されました。下の丸タップで照合できます。',
   MATCH_TIMEOUT: '相手とタイミングが合いませんでした',
-  SEND_FAILED: 'データ送信に失敗しました',
-  DISCONNECTED: 'サーバー接続が切れました',
+  SEND_FAILED: 'データの送信に失敗しました',
+  DISCONNECTED: 'サーバーとの接続が切れました',
   STORAGE_FAILED: '端末ストレージへの保存に失敗しました',
 };
 
-function clamp(v: number, a: number, b: number): number {
-  return Math.max(a, Math.min(b, v));
-}
+const DOMAIN_SERVICE_MAP: ReadonlyArray<{
+  keywords: string[];
+  name: string;
+  serviceKey?: string;
+  color: string;
+}> = [
+  { keywords: ['instagram.com', 'instagr.am'], name: 'Instagram', serviceKey: 'instagram', color: '#e1306c' },
+  { keywords: ['twitter.com', 'x.com'], name: 'X', serviceKey: 'x', color: '#1d9bf0' },
+  { keywords: ['youtube.com', 'youtu.be'], name: 'YouTube', serviceKey: 'youtube', color: '#ff0000' },
+  { keywords: ['line.me'], name: 'LINE', serviceKey: 'line', color: '#06c755' },
+  { keywords: ['discord.gg', 'discord.com'], name: 'Discord', color: '#5865f2' },
+  { keywords: ['github.com'], name: 'GitHub', serviceKey: 'github', color: '#24292f' },
+  { keywords: ['tiktok.com'], name: 'TikTok', serviceKey: 'tiktok', color: '#111111' },
+  { keywords: ['facebook.com', 'fb.com'], name: 'Facebook', color: '#1877f2' },
+  { keywords: ['threads.net'], name: 'Threads', color: '#111111' },
+  { keywords: ['linkedin.com'], name: 'LinkedIn', serviceKey: 'linkedin', color: '#0a66c2' },
+  { keywords: ['note.com'], name: 'note', color: '#41c9b4' },
+  { keywords: ['zenn.dev'], name: 'Zenn', color: '#3ea8ff' },
+  { keywords: ['qiita.com'], name: 'Qiita', color: '#55c500' },
+  { keywords: ['figma.com'], name: 'Figma', color: '#a259ff' },
+  { keywords: ['notion.so', 'notion.site'], name: 'Notion', color: '#2f3437' },
+  { keywords: ['spotify.com'], name: 'Spotify', color: '#1db954' },
+];
 
-function hostOf(u: string): string {
-  const m = String(u || '')
-    .trim()
-    .replace(/^[a-z]+:\/\//i, '')
-    .split(/[/?#]/)[0];
-  return (m ?? '').toLowerCase();
-}
+const CARD_COLOR_PALETTE: ReadonlyArray<{ bg: string; fg: string }> = [
+  { bg: '#e1306c', fg: '#ffffff' },
+  { bg: '#1d9bf0', fg: '#ffffff' },
+  { bg: '#5865f2', fg: '#ffffff' },
+  { bg: '#24292f', fg: '#ffffff' },
+  { bg: '#10b981', fg: '#ffffff' },
+  { bg: '#f59e0b', fg: '#ffffff' },
+  { bg: '#ec4899', fg: '#ffffff' },
+  { bg: '#0ea5e9', fg: '#ffffff' },
+];
 
-function hueForOrderIndex(index: number): number {
-  const len = CARD_HUE_PALETTE.length;
-  const safeIndex = ((index % len) + len) % len;
-  return CARD_HUE_PALETTE[safeIndex] ?? 215;
-}
+const ADD_CARD_COLOR = { bg: '#e5e7eb', fg: '#111111' };
 
-const BRAND_COLORS: Record<string, BrandColorSpec> = {
-  x: {
-    id: 'x',
-    hue: 203,
-    primary: '#14171A',
-    primaryDark: '#4A525C',
-    cardBg: '#14171A',
-    cardBgDark: '#23272D',
-    stopA: '#14171A',
-    stopB: '#2E343B',
-    stopADark: '#4F5864',
-    stopBDark: '#2C323B',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-    needsDarkBorder: true,
+// 引っ張り変形・着地定数
+const MIN_DIAL_SLOTS = 5;
+const PULL_THRESHOLD = 75;
+const MERGED_CIRCLE_SIZE = 54;
+const MERGED_CIRCLE_BASE_BOTTOM = 130;
+const LANDED_CIRCLE_BOTTOM = 42;
+const TARGET_LANDED_LIFT_Y = MERGED_CIRCLE_BASE_BOTTOM - LANDED_CIRCLE_BOTTOM;
+
+// ============================================================================
+// モジュール状態
+// ============================================================================
+
+let boundHandlers: UiHandlers | null = null;
+let manualTapTrigger: (() => boolean) | null = null;
+
+let currentItems: ContactItem[] = [];
+let currentTemplates: Template[] = [];
+let currentHistory: ReceivedRecord[] = [];
+let sentHistory: SentHistoryRecord[] = [];
+let itemMemos: Record<string, string> = {};
+
+let pendingRestoredToast: string | null = null;
+let pendingSaveMemo: { existingId?: string; memo: string; prevIds: Set<string> } | null = null;
+let pendingDetailClose = false;
+
+let mounted = false;
+
+// DOM 参照
+let phoneFrame!: HTMLDivElement;
+let dialStage!: HTMLDivElement;
+let dialWheel!: HTMLDivElement;
+let detailBackdrop!: HTMLDivElement;
+let bottomCircle!: HTMLDivElement;
+let domeCloseHint!: HTMLButtonElement;
+let bottomSwipeZone!: HTMLDivElement;
+let exclamationHitZone!: HTMLDivElement;
+let swipeUpCue!: HTMLDivElement;
+let modeSwitchBtns!: NodeListOf<HTMLButtonElement>;
+let centerTitle!: HTMLDivElement;
+let domeMenuViews!: NodeListOf<HTMLDivElement>;
+let adminToggleBtn!: HTMLButtonElement;
+let adminStateBadge!: HTMLSpanElement;
+let baseBtns!: NodeListOf<HTMLButtonElement>;
+let colorBtns!: NodeListOf<HTMLButtonElement>;
+let historyTabBtns!: NodeListOf<HTMLButtonElement>;
+let domeHistoryList!: HTMLDivElement;
+let domeSettingsMeta!: HTMLDivElement;
+
+let peerConfirmModal!: HTMLDivElement;
+let peerConfirmKicker!: HTMLDivElement;
+let peerConfirmAvatar!: HTMLDivElement;
+let peerConfirmCode!: HTMLDivElement;
+let peerConfirmSub!: HTMLDivElement;
+let peerConfirmList!: HTMLDivElement;
+let peerConfirmYesBtn!: HTMLButtonElement;
+let peerConfirmNoBtn!: HTMLButtonElement;
+let actionConfirmModal!: HTMLDivElement;
+let actionConfirmKicker!: HTMLDivElement;
+let actionConfirmTitle!: HTMLDivElement;
+let actionConfirmSub!: HTMLDivElement;
+let actionConfirmCancelBtn!: HTMLButtonElement;
+let actionConfirmOkBtn!: HTMLButtonElement;
+let sendCompleteToast!: HTMLDivElement;
+let miniToast!: HTMLDivElement;
+let waitingPeerCancelBtn!: HTMLButtonElement;
+let stageHintText!: HTMLDivElement;
+let inAppBannerEl!: HTMLDivElement;
+
+let receiveEmptyExcEl!: HTMLDivElement;
+let receiveExcDotEl!: HTMLDivElement;
+let receiveColoredExcEl!: HTMLDivElement;
+let receiveDrainStage!: HTMLDivElement;
+let receiveDrainSvg!: SVGSVGElement;
+let drainLiquidRect!: SVGRectElement;
+let drainOuterWavePath!: SVGPathElement;
+let drainRemainingExcPath!: SVGPathElement;
+
+let receivedLinksOverlay!: HTMLDivElement;
+let receivedLinksCountEl!: HTMLSpanElement;
+let receivedLinksListEl!: HTMLDivElement;
+let receivedLinksCopyAllBtn!: HTMLButtonElement;
+let receivedLinksCloseBtn!: HTMLButtonElement;
+
+let linkConfirmOverlay!: HTMLDivElement;
+let linkConfirmLabelEl!: HTMLDivElement;
+let linkConfirmDomainEl!: HTMLDivElement;
+let linkConfirmUrlEl!: HTMLDivElement;
+let linkConfirmOpenBtn!: HTMLButtonElement;
+let linkConfirmCopyBtn!: HTMLButtonElement;
+let linkConfirmCancelBtn!: HTMLButtonElement;
+
+let onboardingOverlay!: HTMLDivElement;
+let onboardingGridEl!: HTMLDivElement;
+let onboardingStatusEl!: HTMLDivElement;
+let onboardingErrEl!: HTMLDivElement;
+let onboardingStartBtn!: HTMLButtonElement;
+let onboardingSkipBtn!: HTMLButtonElement;
+
+let errorOverlay!: HTMLDivElement;
+let errorOverlayMsg!: HTMLDivElement;
+let errorOverlayRetryBtn!: HTMLButtonElement;
+let errorOverlayHomeBtn!: HTMLButtonElement;
+let settingsSoundBtn!: HTMLButtonElement;
+
+// ダイヤル & 操作状態
+const modes: [DialModeConfig, DialModeConfig] = [
+  {
+    name: 'アカウント',
+    slotWidth: 94,
+    tiltStep: 11,
+    dropStep: 19,
+    cardClass: '',
+    baseWidth: 68,
+    baseHeight: 280,
+    targetScaleX: 54 / 68,
+    items: [],
+    savedPos: 0,
   },
-  instagram: {
-    id: 'instagram',
-    hue: 335,
-    primary: '#E1306C',
-    primaryDark: '#F04E85',
-    cardBg: 'linear-gradient(180deg, #833AB4 0%, #FD1D1D 52%, #FCAF45 100%)',
-    cardBgDark: 'linear-gradient(180deg, #9A4AD1 0%, #FF3838 52%, #FFBE5E 100%)',
-    stopA: '#833AB4',
-    stopB: '#FCAF45',
-    stopADark: '#9A4AD1',
-    stopBDark: '#FFBE5E',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
+  {
+    name: 'パッケージ',
+    slotWidth: 178,
+    tiltStep: 15,
+    dropStep: 36,
+    cardClass: 'package-card',
+    baseWidth: 148,
+    baseHeight: 280,
+    targetScaleX: 54 / 148,
+    items: [],
+    savedPos: 0,
   },
-  line: {
-    id: 'line',
-    hue: 142,
-    primary: '#06C755',
-    primaryDark: '#12D964',
-    stopA: '#06C755',
-    stopB: '#04A646',
-    stopADark: '#17E06B',
-    stopBDark: '#06B84F',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-  },
-  youtube: {
-    id: 'youtube',
-    hue: 0,
-    primary: '#FF0000',
-    primaryDark: '#FF2A2A',
-    stopA: '#FF0000',
-    stopB: '#CC0000',
-    stopADark: '#FF3333',
-    stopBDark: '#D91414',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-  },
-  tiktok: {
-    id: 'tiktok',
-    hue: 349,
-    primary: '#FE2C55',
-    primaryDark: '#FF476B',
-    cardBg: 'linear-gradient(160deg, #25F4EE 0%, #111111 22%, #111111 78%, #FE2C55 100%)',
-    cardBgDark: 'linear-gradient(160deg, #25F4EE 0%, #161619 22%, #161619 78%, #FE2C55 100%)',
-    stopA: '#25F4EE',
-    stopB: '#FE2C55',
-    stopADark: '#25F4EE',
-    stopBDark: '#FE2C55',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-    needsDarkBorder: true,
-  },
-  github: {
-    id: 'github',
-    hue: 213,
-    primary: '#24292F',
-    primaryDark: '#48515C',
-    cardBg: '#24292F',
-    cardBgDark: '#2D333B',
-    stopA: '#24292F',
-    stopB: '#3B434C',
-    stopADark: '#57606A',
-    stopBDark: '#32383F',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-    needsDarkBorder: true,
-  },
-  discord: {
-    id: 'discord',
-    hue: 235,
-    primary: '#5865F2',
-    primaryDark: '#7280FF',
-    stopA: '#5865F2',
-    stopB: '#4752C4',
-    stopADark: '#7986FF',
-    stopBDark: '#5865F2',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-  },
-  bereal: {
-    id: 'bereal',
-    hue: 0,
-    primary: '#000000',
-    primaryDark: '#444448',
-    cardBg: '#000000',
-    cardBgDark: '#1A1A1D',
-    stopA: '#000000',
-    stopB: '#262626',
-    stopADark: '#525258',
-    stopBDark: '#2A2A2E',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-    needsDarkBorder: true,
-  },
-  facebook: {
-    id: 'facebook',
-    hue: 214,
-    primary: '#1877F2',
-    primaryDark: '#3B8DF6',
-    stopA: '#1877F2',
-    stopB: '#0D65D9',
-    stopADark: '#4595FF',
-    stopBDark: '#1877F2',
-    fg: '#ffffff',
-    fgDark: '#ffffff',
-  },
-};
+];
 
-function resolveBrandColor(input: BrandColorInput): BrandColorSpec | null {
-  const svc = (input.service || input.key || '').trim().toLowerCase();
-  if (svc) {
-    if (svc === 'x' || svc === 'twitter') return BRAND_COLORS.x!;
-    if (svc === 'instagram' || svc === 'insta') return BRAND_COLORS.instagram!;
-    if (svc === 'line') return BRAND_COLORS.line!;
-    if (svc === 'youtube' || svc === 'yt') return BRAND_COLORS.youtube!;
-    if (svc === 'tiktok') return BRAND_COLORS.tiktok!;
-    if (svc === 'github') return BRAND_COLORS.github!;
-    if (svc === 'discord') return BRAND_COLORS.discord!;
-    if (svc === 'bereal') return BRAND_COLORS.bereal!;
-    if (svc === 'facebook' || svc === 'fb') return BRAND_COLORS.facebook!;
-  }
+let currentModeIndex: 0 | 1 = 0;
+let currentPos = 0;
+let cardElements: HTMLDivElement[] = [];
 
-  const rawHost = (input.domain || hostOf(input.value || '')).toLowerCase().replace(/^(www|m|mobile)\./, '');
-  if (rawHost) {
-    if (rawHost === 'x.com' || rawHost.endsWith('.x.com') || rawHost === 'twitter.com' || rawHost.endsWith('.twitter.com') || rawHost === 't.co') {
-      return BRAND_COLORS.x!;
-    }
-    if (rawHost === 'instagram.com' || rawHost.endsWith('.instagram.com') || rawHost === 'instagr.am') {
-      return BRAND_COLORS.instagram!;
-    }
-    if (rawHost === 'line.me' || rawHost.endsWith('.line.me') || rawHost === 'lin.ee') {
-      return BRAND_COLORS.line!;
-    }
-    if (rawHost === 'youtube.com' || rawHost.endsWith('.youtube.com') || rawHost === 'youtu.be') {
-      return BRAND_COLORS.youtube!;
-    }
-    if (rawHost === 'tiktok.com' || rawHost.endsWith('.tiktok.com')) {
-      return BRAND_COLORS.tiktok!;
-    }
-    if (rawHost === 'github.com' || rawHost.endsWith('.github.com') || rawHost.endsWith('.github.io')) {
-      return BRAND_COLORS.github!;
-    }
-    if (rawHost === 'discord.com' || rawHost.endsWith('.discord.com') || rawHost === 'discord.gg' || rawHost === 'discordapp.com') {
-      return BRAND_COLORS.discord!;
-    }
-    if (rawHost === 'bere.al' || rawHost.endsWith('.bere.al') || rawHost === 'bereal.com') {
-      return BRAND_COLORS.bereal!;
-    }
-    if (rawHost === 'facebook.com' || rawHost.endsWith('.facebook.com') || rawHost === 'fb.com' || rawHost === 'fb.me') {
-      return BRAND_COLORS.facebook!;
-    }
-  }
+let isMenuOpen = false;
+let isSendingStep1 = false;
+let isSendingStep2 = false;
+let isLaunchingI = false;
+let isFlyInProgress = false;
+let isDetailOpen = false;
+let isDetailEditing = false;
+let isEmptySpaceMode = false;
+let isPeerConfirmOpen = false;
+let isActionConfirmOpen = false;
+let isReceivedOverlayOpen = false;
+let isLinkConfirmOpen = false;
+let isOnboardingOpen = false;
+let isErrorOverlayOpen = false;
+let isWaitingPeer = false;
+let isIncomingDropping = false;
+let isTransitioning = false;
+let isLocalExitAnimating = false;
+let isDemoPreviewMode = false;
+let isBulkSavingOnboarding = false;
+let onboardingSaveError: ErrorCode | null = null;
+let expandedCardIndex = -1;
+let activeDetailSession: ActiveDetailSession | null = null;
+let onActionConfirmOk: (() => void) | null = null;
+let onActionConfirmCancel: (() => void) | null = null;
 
-  const label = (input.label || '').trim().toLowerCase();
-  if (label) {
-    if (label === 'x' || /^(x|twitter)([\s(（]|$)/i.test(label)) return BRAND_COLORS.x!;
-    if (label.includes('instagram') || label.includes('インスタ')) return BRAND_COLORS.instagram!;
-    if (/(^|\s)line($|\s)/i.test(label) || label.includes('ライン')) return BRAND_COLORS.line!;
-    if (label.includes('youtube')) return BRAND_COLORS.youtube!;
-    if (label.includes('tiktok')) return BRAND_COLORS.tiktok!;
-    if (label.includes('github')) return BRAND_COLORS.github!;
-    if (label.includes('discord')) return BRAND_COLORS.discord!;
-    if (label.includes('bereal') || label.includes('be real')) return BRAND_COLORS.bereal!;
-    if (label.includes('facebook')) return BRAND_COLORS.facebook!;
-  }
+let activeTransfer: ActiveTransferContext | null = null;
+let matchedSession: Session | null = null;
+let pendingIncomingLinks: SafeLink[] | null = null;
+let currentReceivedLinks: SafeLink[] = [];
+let pendingLinkToOpen: SafeLink | null = null;
+let skipNativeConfirmOnce = false;
+let lastErrorCode: ErrorCode | null = null;
+let onboardSelectedKeys: string[] = [];
 
-  return null;
-}
+// テーマ・設定・履歴タブ状態
+let currentBase: 'white' | 'black' = 'white';
+let currentColor: 'mono' | 'color' = 'color';
+let isAdminMode = false;
+let isSoundEnabled = true;
+let activeHistoryTab: 'received' | 'sent' = 'received';
 
-function brandPrimaryCss(brand: BrandColorSpec): string {
-  return themeBase === 'black' ? brand.primaryDark : brand.primary;
-}
+// ドラッグ状態
+let dragAxis: null | 'horizontal' | 'vertical' | 'vertical-down' | 'empty-return-up' = null;
+let startX = 0;
+let startY = 0;
+let startPos = 0;
+let pullProgress = 0;
+let emptyPullProgress = 0;
+let liftOffsetY = 0;
+let activeCenterIndex = -1;
+let lastDetent = 0;
+let snapAnimId: number | null = null;
+let velocity = 0;
+let lastMoveX = 0;
+let lastMoveTime = 0;
 
-function brandCardBgCss(brand: BrandColorSpec): string {
-  if (themeBase === 'black') {
-    return brand.cardBgDark ?? brand.primaryDark;
-  }
-  return brand.cardBg ?? brand.primary;
-}
+let currentExcLiftY = TARGET_LANDED_LIFT_Y;
+let displayedTitleText = '';
+let titleSwitchTimer: number | null = null;
+let miniToastTimer: number | null = null;
+let sendCompleteTimers: number[] = [];
 
-function brandStopACss(brand: BrandColorSpec): string {
-  return themeBase === 'black' ? brand.stopADark : brand.stopA;
-}
+// ============================================================================
+// ストレージ補助（UIローカル設定・メモ・送信履歴のみ）
+// ============================================================================
 
-function brandStopBCss(brand: BrandColorSpec): string {
-  return themeBase === 'black' ? brand.stopBDark : brand.stopB;
-}
-
-function brandFgCss(brand: BrandColorSpec): string {
-  return themeBase === 'black' ? brand.fgDark : brand.fg;
-}
-
-function parseHexOrHslToRgb(color: string): [number, number, number] | null {
-  const c = color.trim();
-  const hexMatch = /^#([0-9a-f]{6})$/i.exec(c);
-  if (hexMatch) {
-    const n = parseInt(hexMatch[1]!, 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-  }
-  const hslMatch = /^hsl\(\s*([0-9.]+)\s+([0-9.]+)%\s+([0-9.]+)%\s*\)$/i.exec(c);
-  if (hslMatch) {
-    const h = (((Number(hslMatch[1]) % 360) + 360) % 360) / 360;
-    const s = clamp(Number(hslMatch[2]) / 100, 0, 1);
-    const l = clamp(Number(hslMatch[3]) / 100, 0, 1);
-    if (s === 0) {
-      const g = Math.round(l * 255);
-      return [g, g, g];
-    }
-    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-    const p = 2 * l - q;
-    const hue2rgb = (t0: number): number => {
-      let t = t0;
-      if (t < 0) t += 1;
-      if (t > 1) t -= 1;
-      if (t < 1 / 6) return p + (q - p) * 6 * t;
-      if (t < 1 / 2) return q;
-      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-      return p;
-    };
-    return [
-      Math.round(hue2rgb(h + 1 / 3) * 255),
-      Math.round(hue2rgb(h) * 255),
-      Math.round(hue2rgb(h - 1 / 3) * 255),
-    ];
-  }
-  return null;
-}
-
-function resolveColorToSvgStop(color: string, fallbackHue: number): string {
-  if (color.includes('var(--ringL)')) {
-    const ringL = themeBase === 'black' ? 68 : 55;
-    return color.replace('var(--ringL)', `${ringL}%`);
-  }
-  return color || `hsl(${fallbackHue} 72% 55%)`;
-}
-
-function lerpRgbCss(colorA: string, colorB: string, t: number, fallbackHue: number): string {
-  const resolvedA = resolveColorToSvgStop(colorA, fallbackHue);
-  const resolvedB = resolveColorToSvgStop(colorB, fallbackHue);
-  const rgbA = parseHexOrHslToRgb(resolvedA);
-  const rgbB = parseHexOrHslToRgb(resolvedB);
-  if (!rgbA || !rgbB) {
-    return t < 0.5 ? resolvedA : resolvedB;
-  }
-  const r = Math.round(rgbA[0] + (rgbB[0] - rgbA[0]) * t);
-  const g = Math.round(rgbA[1] + (rgbB[1] - rgbA[1]) * t);
-  const b = Math.round(rgbA[2] + (rgbB[2] - rgbA[2]) * t);
-  return `rgb(${r}, ${g}, ${b})`;
-}
-
-function primaryCssForBrandOrHue(brand: BrandColorSpec | null, hue: number, sat = 70): string {
-  if (themeTone === 'mono') {
-    return themedAccentCss(hue, sat);
-  }
-  if (brand) {
-    return brandPrimaryCss(brand);
-  }
-  return themedAccentCss(hue, sat);
-}
-
-function resolvePackageColors(
-  resolvedItems: ContactItem[],
-  fallbackIdx: number,
-  itemHueById: Map<string, number>,
-  itemBrandById: Map<string, BrandColorSpec | null>,
-  prevSig: [string, string] | null,
-): {
-  hues: [number, number];
-  brands: [BrandColorSpec | null, BrandColorSpec | null];
-  sig: [string, string];
-} {
-  let hueA: number;
-  let hueB: number;
-  let brandA: BrandColorSpec | null = null;
-  let brandB: BrandColorSpec | null = null;
-
-  if (resolvedItems.length === 0) {
-    hueA = hueForOrderIndex(fallbackIdx);
-    hueB = (hueA + 45) % 360;
-  } else if (resolvedItems.length === 1) {
-    const first = resolvedItems[0]!;
-    brandA = itemBrandById.get(first.id) ?? null;
-    hueA = itemHueById.get(first.id) ?? hueForOrderIndex(fallbackIdx);
-    brandB = brandA;
-    hueB = brandA ? brandA.hue : (hueA + 45) % 360;
-  } else {
-    const first = resolvedItems[0]!;
-    brandA = itemBrandById.get(first.id) ?? null;
-    hueA = itemHueById.get(first.id) ?? hueForOrderIndex(0);
-    const sigA = brandA ? `b:${brandA.id}` : `h:${hueA}`;
-
-    let foundSecond = false;
-    hueB = (hueA + 45) % 360;
-    for (let i = 1; i < resolvedItems.length; i += 1) {
-      const cand = resolvedItems[i]!;
-      const candBrand = itemBrandById.get(cand.id) ?? null;
-      const candHue = itemHueById.get(cand.id) ?? hueForOrderIndex(i);
-      const candSig = candBrand ? `b:${candBrand.id}` : `h:${candHue}`;
-      if (candSig !== sigA) {
-        brandB = candBrand;
-        hueB = candHue;
-        foundSecond = true;
-        break;
+function loadUiLocalState(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const rawMemos = localStorage.getItem(MEMOS_STORAGE_KEY);
+    if (rawMemos) {
+      const parsed: unknown = JSON.parse(rawMemos);
+      if (parsed && typeof parsed === 'object') {
+        itemMemos = parsed as Record<string, string>;
       }
     }
-    if (!foundSecond) {
-      brandB = brandA;
-      hueB = brandA ? brandA.hue : (hueA + 45) % 360;
-    }
+  } catch {
+    itemMemos = {};
   }
 
-  let topHue = hueA;
-  let bottomHue = hueB;
-  let topBrand = brandA;
-  let bottomBrand = brandB;
-  let sigTop = topBrand ? `b:${topBrand.id}` : `h:${topHue}`;
-  let sigBottom = bottomBrand ? `b:${bottomBrand.id}` : `h:${bottomHue}`;
-
-  if (prevSig !== null && sigTop !== sigBottom) {
-    const [prevTop, prevBottom] = prevSig;
-    if (sigTop === prevTop || sigBottom === prevBottom) {
-      topHue = hueB;
-      bottomHue = hueA;
-      topBrand = brandB;
-      bottomBrand = brandA;
-      const tmp = sigTop;
-      sigTop = sigBottom;
-      sigBottom = tmp;
+  try {
+    const rawTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    if (rawTheme) {
+      const parsed = JSON.parse(rawTheme) as { base?: string; color?: string };
+      if (parsed.base === 'white' || parsed.base === 'black') {
+        currentBase = parsed.base;
+      }
+      if (parsed.color === 'mono' || parsed.color === 'color') {
+        currentColor = parsed.color;
+      }
     }
+  } catch {
+    // defaults
   }
 
-  return {
-    hues: [topHue, bottomHue],
-    brands: [topBrand, bottomBrand],
-    sig: [sigTop, sigBottom],
-  };
+  try {
+    isAdminMode = localStorage.getItem(ADMIN_STORAGE_KEY) === '1';
+  } catch {
+    isAdminMode = false;
+  }
+
+  try {
+    const rawSound = localStorage.getItem(SOUND_STORAGE_KEY);
+    isSoundEnabled = rawSound !== '0';
+  } catch {
+    isSoundEnabled = true;
+  }
+
+  try {
+    const rawSent = localStorage.getItem(SENT_HISTORY_STORAGE_KEY);
+    if (rawSent) {
+      const parsed: unknown = JSON.parse(rawSent);
+      if (Array.isArray(parsed)) {
+        sentHistory = parsed as SentHistoryRecord[];
+      }
+    }
+  } catch {
+    sentHistory = [];
+  }
+}
+
+function saveMemosToStorage(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(MEMOS_STORAGE_KEY, JSON.stringify(itemMemos));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function saveThemeToStorage(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(
+        THEME_STORAGE_KEY,
+        JSON.stringify({ base: currentBase, color: currentColor }),
+      );
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function saveAdminToStorage(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(ADMIN_STORAGE_KEY, isAdminMode ? '1' : '0');
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function saveSoundToStorage(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SOUND_STORAGE_KEY, isSoundEnabled ? '1' : '0');
+    }
+  } catch {
+    // ignore
+  }
 }
 
 function isOnboarded(): boolean {
   try {
-    if (typeof localStorage === 'undefined') {
-      return true;
-    }
-    return localStorage.getItem(ONBOARDED_KEY) === '1';
+    if (typeof localStorage === 'undefined') return true;
+    return localStorage.getItem(ONBOARDED_STORAGE_KEY) === '1';
   } catch {
     return true;
   }
@@ -697,372 +576,93 @@ function isOnboarded(): boolean {
 function markOnboarded(): void {
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(ONBOARDED_KEY, '1');
+      localStorage.setItem(ONBOARDED_STORAGE_KEY, '1');
     }
   } catch {
-    // ignore storage restriction
+    // ignore
   }
 }
 
-function deriveVerificationBadge(sessionId: string): { emoji: string; code: string } {
-  let hash = 2166136261;
-  for (let i = 0; i < sessionId.length; i += 1) {
-    hash ^= sessionId.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const unsigned = hash >>> 0;
-  const emoji = VERIFY_EMOJIS[unsigned % VERIFY_EMOJIS.length] ?? '✨';
-  const num = 100 + ((unsigned >>> 8) % 900);
-  return { emoji, code: String(num) };
-}
-
-function formatDate(iso: string): string {
-  try {
-    return new Date(iso).toLocaleString('ja-JP', {
-      month: 'numeric',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  } catch {
-    return iso;
-  }
-}
-
-function loadThemePreference(): { base: ThemeBase; tone: ThemeTone } {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const raw = localStorage.getItem(THEME_STORAGE_KEY);
-      if (raw) {
-        const matched = THEME_MODES.find((m) => m.key === raw);
-        if (matched) {
-          return { base: matched.base, tone: matched.tone };
-        }
-        const parsed = JSON.parse(raw) as { base?: unknown; tone?: unknown };
-        const base: ThemeBase = parsed.base === 'black' ? 'black' : 'white';
-        const tone: ThemeTone = parsed.tone === 'mono' ? 'mono' : 'color';
-        return { base, tone };
-      }
-    }
-  } catch {
-    // ignore storage restriction
-  }
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches;
-  return { base: prefersDark ? 'black' : 'white', tone: 'color' };
-}
-
-function saveThemePreference(base: ThemeBase, tone: ThemeTone): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(THEME_STORAGE_KEY, `${base}-${tone}`);
-    }
-  } catch {
-    // ignore storage restriction
-  }
-}
-
-function loadAdminMode(): boolean {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      return localStorage.getItem(ADMIN_MODE_STORAGE_KEY) === '1';
-    }
-  } catch {
-    // ignore storage restriction
-  }
-  return false;
-}
-
-function saveAdminMode(enabled: boolean): void {
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(ADMIN_MODE_STORAGE_KEY, enabled ? '1' : '0');
-    }
-  } catch {
-    // ignore storage restriction
-  }
-}
-
-function monoLightnessForHue(hue: number, base: ThemeBase): number {
-  const paletteIdx = CARD_HUE_PALETTE.indexOf(
-    (((Math.round(hue) % 360) + 360) % 360) as (typeof CARD_HUE_PALETTE)[number],
+function isOnlyDefaultSampleItems(): boolean {
+  if (currentTemplates.length > 0) return false;
+  if (currentItems.length === 0) return true;
+  return currentItems.every(
+    (it) =>
+      (it.id === 'default-x' && it.value === 'https://x.com/example') ||
+      (it.id === 'default-web' && it.value === 'https://example.com'),
   );
-  const bucket = paletteIdx >= 0 ? paletteIdx : Math.abs(Math.round(hue)) % 4;
-  if (base === 'black') {
-    const blackShades = [90, 78, 66, 84] as const;
-    return blackShades[bucket] ?? 82;
-  }
-  const whiteShades = [14, 26, 38, 20] as const;
-  return whiteShades[bucket] ?? 24;
-}
-
-function themedAccentCss(hue: number, sat = 70): string {
-  const norm = ((Math.round(hue) % 360) + 360) % 360;
-  if (themeTone === 'mono') {
-    return `hsl(0 0% ${monoLightnessForHue(norm, themeBase)}%)`;
-  }
-  return `hsl(${norm} ${sat}% var(--ringL))`;
-}
-
-function decodeUtf8Base64Url(encoded: string): string {
-  const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
-  const padLen = (4 - (normalized.length % 4)) % 4;
-  const padded = normalized + '='.repeat(padLen);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new TextDecoder().decode(bytes);
-}
-
-const VALID_CONTACT_TYPES = new Set<ContactItem['type']>(['sns', 'phone', 'email', 'url']);
-
-/**
- * クエリパラメータ `?share_profile=...` の UTF-8 Base64 文字列をデコード・検証して返す。
- */
-export function decodeShareProfileParam(encoded: string): SharedProfilePayload | null {
-  try {
-    const json = decodeUtf8Base64Url(encoded.trim());
-    const parsed: unknown = JSON.parse(json);
-    if (!parsed || typeof parsed !== 'object') {
-      return null;
-    }
-    const obj = parsed as Record<string, unknown>;
-    const rawItems = Array.isArray(obj.items) ? obj.items : [];
-    const rawTemplates = Array.isArray(obj.templates) ? obj.templates : [];
-
-    const items: SharedProfilePayload['items'] = [];
-    for (const entry of rawItems) {
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-      const e = entry as Record<string, unknown>;
-      const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : '';
-      const type =
-        typeof e.type === 'string' && VALID_CONTACT_TYPES.has(e.type as ContactItem['type'])
-          ? (e.type as ContactItem['type'])
-          : null;
-      const label = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : '';
-      const value = typeof e.value === 'string' && e.value.trim() ? e.value.trim() : '';
-      if (!id || !type || !label || !value) {
-        continue;
-      }
-      items.push({ id, type, label, value });
-    }
-
-    const templates: SharedProfilePayload['templates'] = [];
-    for (const entry of rawTemplates) {
-      if (!entry || typeof entry !== 'object') {
-        continue;
-      }
-      const e = entry as Record<string, unknown>;
-      const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : '';
-      const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : '';
-      const itemIds = Array.isArray(e.itemIds)
-        ? e.itemIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
-        : [];
-      if (!id || !name || itemIds.length === 0) {
-        continue;
-      }
-      templates.push({ id, name, itemIds });
-    }
-
-    if (items.length === 0 && templates.length === 0) {
-      return null;
-    }
-    return { v: 1, items, templates };
-  } catch {
-    return null;
-  }
 }
 
 function isInAppBrowser(): boolean {
-  if (typeof navigator === 'undefined') {
-    return false;
-  }
+  if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
-  return /Line\/|Discord|Instagram|FBAN|FBAV|FB_IAB|Twitter|MicroMessenger|BytedanceWebview/i.test(
-    ua,
-  );
+  return /Line\/|Instagram|FBAN|FBAV|Twitter|MicroMessenger|KAKAOTALK/i.test(ua);
 }
 
-function glyphMarkup(kind: 'alert' | 'info', color: string): string {
-  const g = color === 'f-sel';
-  if (kind === 'alert') {
-    return (
-      `<rect ${g ? 'fill="url(#sga)"' : `class="${color}"`} x="-14" y="-79" width="28" height="116" rx="6"/>` +
-      `<circle ${g ? 'style="fill:var(--sel-b)"' : `class="${color}"`} cx="0" cy="65" r="14"/>`
-    );
-  }
-  return (
-    `<circle ${g ? 'style="fill:var(--sel-a)"' : `class="${color}"`} cx="0" cy="-65" r="14"/>` +
-    `<rect ${g ? 'fill="url(#sgi)"' : `class="${color}"`} x="-14" y="-37" width="28" height="116" rx="6"/>`
-  );
-}
-
-/* ==========================================================================
-   Spring Engine (`Sp` & RAF Ticker, faithful port of ｖ２.html)
-   ========================================================================== */
-
-type TickerFn = (dt: number, now: number) => boolean | void;
-
-const allSprings: Sp[] = [];
-const tickers: TickerFn[] = [];
-let rafId = 0;
-let lastFrameTime = 0;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
-
-function kickEngine(): void {
-  if (!rafId && typeof requestAnimationFrame === 'function') {
-    lastFrameTime = performance.now();
-    rafId = requestAnimationFrame(stepFrame);
+function copyTextToClipboard(text: string, successToast: string): void {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    void navigator.clipboard
+      .writeText(text)
+      .then(() => {
+        showMiniToast(successToast);
+      })
+      .catch(() => {
+        window.prompt('コピーしてください', text);
+      });
+  } else {
+    window.prompt('コピーしてください', text);
   }
 }
 
-function stepFrame(now: number): void {
-  rafId = 0;
-  const dt = Math.min(0.033, (now - lastFrameTime) / 1000);
-  lastFrameTime = now;
-  for (let i = tickers.length - 1; i >= 0; i -= 1) {
-    if (tickers[i]!(dt, now) === false) {
-      tickers.splice(i, 1);
+function clearSentHistory(): void {
+  sentHistory = [];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(SENT_HISTORY_STORAGE_KEY);
     }
+  } catch {
+    // ignore
   }
-  let anyActive = false;
-  for (let j = 0; j < allSprings.length; j += 1) {
-    const s = allSprings[j]!;
-    if (s.on) {
-      anyActive = true;
-      s.step(dt);
+  renderHistoryView();
+  showMiniToast('送信履歴をクリアしました');
+}
+
+function recordSentHistory(title: string, itemsToSend: ContactItem[]): void {
+  if (itemsToSend.length === 0) return;
+  const entry: SentHistoryRecord = {
+    id: `sent-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    sentAt: new Date().toISOString(),
+    title,
+    links: itemsToSend.map((it, idx) => ({
+      label: it.label,
+      value: it.value,
+      color: detectColorForUrl(it.value, idx).bg,
+    })),
+  };
+  sentHistory = [entry, ...sentHistory].slice(0, MAX_SENT_HISTORY);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SENT_HISTORY_STORAGE_KEY, JSON.stringify(sentHistory));
     }
-  }
-  if (anyActive || tickers.length > 0) {
-    rafId = requestAnimationFrame(stepFrame);
+  } catch {
+    // ignore
   }
 }
 
-function addTicker(fn: TickerFn): void {
-  if (tickers.indexOf(fn) < 0) {
-    tickers.push(fn);
-  }
-  kickEngine();
-}
-
-class Sp {
-  x: number;
-  v: number;
-  t: number;
-  k: number;
-  d: number;
-  fn: (x: number, v: number) => void;
-  e: number;
-  on: boolean;
-  done: (() => void) | null;
-  timer: ReturnType<typeof setTimeout> | null;
-
-  constructor(
-    x: number,
-    k: number,
-    d: number,
-    fn?: ((x: number, v: number) => void) | null,
-    e?: number,
-  ) {
-    this.x = x;
-    this.v = 0;
-    this.t = x;
-    this.k = k;
-    this.d = d;
-    this.fn = fn ?? (() => {});
-    this.e = e ?? 0.001;
-    this.on = false;
-    this.done = null;
-    this.timer = null;
-    allSprings.push(this);
-  }
-
-  step(dt: number): void {
-    const n = Math.max(1, Math.ceil(dt * 240));
-    const h = dt / n;
-    for (let i = 0; i < n; i += 1) {
-      const a = -this.k * (this.x - this.t) - this.d * this.v;
-      this.v += a * h;
-      this.x += this.v * h;
-    }
-    if (Math.abs(this.x - this.t) < this.e && Math.abs(this.v) < this.e * 30) {
-      this.x = this.t;
-      this.v = 0;
-      this.on = false;
-      this.fn(this.x, 0);
-      this.fire();
-      return;
-    }
-    this.fn(this.x, this.v);
-  }
-
-  fire(): void {
-    if (this.done) {
-      const f = this.done;
-      this.done = null;
-      f();
-    }
-  }
-
-  set(x: number): void {
-    if (this.timer !== null) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-    this.x = x;
-    this.t = x;
-    this.v = 0;
-    this.on = false;
-    this.done = null;
-    this.fn(x, 0);
-  }
-
-  go(t: number, v?: number): void {
-    this.t = t;
-    if (v !== undefined) {
-      this.v = v;
-    }
-    if (prefersReducedMotion()) {
-      this.x = t;
-      this.v = 0;
-      this.on = false;
-      this.fn(t, 0);
-      this.fire();
-      return;
-    }
-    this.on = true;
-    kickEngine();
-  }
-}
-
-/* ==========================================================================
-   Audio Click Tick & Haptics (`playClickTick`)
-   ========================================================================== */
+// ============================================================================
+// 音・振動（金庫ダイヤルの「カチッ」音）
+// ============================================================================
 
 let audioCtx: AudioContext | null = null;
 
 function playClickTick(freq = 1100): void {
+  if (!isSoundEnabled) return;
   try {
-    const AudioCtor =
+    const AudioCtxCtor =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (AudioCtor) {
-      if (!audioCtx) {
-        audioCtx = new AudioCtor();
-      }
+    if (AudioCtxCtor) {
+      if (!audioCtx) audioCtx = new AudioCtxCtor();
       if (audioCtx.state === 'suspended') {
         void audioCtx.resume();
       }
@@ -1080,1686 +680,2850 @@ function playClickTick(freq = 1100): void {
       osc.stop(now + 0.03);
     }
   } catch {
-    // ignore audio block
+    // AudioContext blocked or unsupported
   }
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-    try {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(8);
-    } catch {
-      // ignore
     }
+  } catch {
+    // ignore
   }
 }
 
-function vibratePattern(pattern: number | number[]): void {
-  if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
-    try {
+function vibratePattern(pattern: number[]): void {
+  if (!isSoundEnabled) return;
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(pattern);
-    } catch {
-      // ignore
+    }
+  } catch {
+    // ignore
+  }
+}
+
+// ============================================================================
+// 文字列・色・URL・確認コード ユーティリティ
+// ============================================================================
+
+function escapeHtml(str: string | undefined): string {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function parseColorToRgb(colorStr: string, fallback: [number, number, number]): [number, number, number] {
+  if (!colorStr) return fallback;
+  const s = colorStr.trim();
+  if (s.startsWith('#')) {
+    const clean = s.slice(1);
+    if (clean.length === 3) {
+      return [
+        parseInt(clean[0]! + clean[0]!, 16) || 0,
+        parseInt(clean[1]! + clean[1]!, 16) || 0,
+        parseInt(clean[2]! + clean[2]!, 16) || 0,
+      ];
+    }
+    if (clean.length >= 6) {
+      const num = parseInt(clean.slice(0, 6), 16);
+      if (!Number.isNaN(num)) {
+        return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+      }
     }
   }
+  const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (m) {
+    return [Number(m[1]), Number(m[2]), Number(m[3])];
+  }
+  return fallback;
 }
 
-/* ==========================================================================
-   Module State & External Hooks
-   ========================================================================== */
+function getAutoContrastColor(colorStr: string): string {
+  const rgb = parseColorToRgb(colorStr, [255, 255, 255]);
+  const luminance = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+  return luminance < 0.58 ? '#ffffff' : '#111111';
+}
 
-let boundHandlers: UiHandlers | null = null;
-let manualTapTrigger: (() => boolean) | null = null;
+function isDarkHexColor(colorStr: string): boolean {
+  const rgb = parseColorToRgb(colorStr, [255, 255, 255]);
+  const luminance = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+  return luminance < 0.25;
+}
 
-let currentItems: ContactItem[] = [];
-let currentTemplates: Template[] = [];
-let currentHistory: ReceivedRecord[] = [];
-let currentReceivedLinks: SafeLink[] = [];
-
-let activeTransfer: ActiveTransferContext | null = null;
-let matchedSession: Session | null = null;
-let closeEditorAfterSave = false;
-let pendingEditorToast: string | null = null;
-let isBulkSavingOnboarding = false;
-let onboardingSaveError: ErrorCode | null = null;
-const initialTheme = loadThemePreference();
-let themeBase: ThemeBase = initialTheme.base;
-let themeTone: ThemeTone = initialTheme.tone;
-let adminMode = loadAdminMode();
-let menuView: MenuView = 'history';
-let pendingRestoredToast: string | null = null;
-let zoomGuardsBound = false;
-
-/**
- * `main.ts` から `?share_profile=` 復元完了を通知するためのフック（オンボーディング抑制＋トースト表示）。
- */
-export function notifyProfileRestored(itemCount: number, templateCount: number): void {
-  markOnboarded();
-  const msg =
-    templateCount > 0
-      ? `データを引き継ぎました（リンク${itemCount}件・プリセット${templateCount}件）`
-      : `データを引き継ぎました（リンク${itemCount}件）`;
-  if (mounted) {
-    showPhoneToast(msg, 3600);
+function hslToHex(h: number, s: number, l: number): string {
+  const sNorm = s / 100;
+  const lNorm = l / 100;
+  const c = (1 - Math.abs(2 * lNorm - 1)) * sNorm;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = lNorm - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (h < 60) {
+    r = c; g = x; b = 0;
+  } else if (h < 120) {
+    r = x; g = c; b = 0;
+  } else if (h < 180) {
+    r = 0; g = c; b = x;
+  } else if (h < 240) {
+    r = 0; g = x; b = c;
+  } else if (h < 300) {
+    r = x; g = 0; b = c;
   } else {
-    pendingRestoredToast = msg;
+    r = c; g = 0; b = x;
+  }
+  const toHex = (n: number) => Math.round((n + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
+
+function detectServiceEntryFromUrl(rawUrl: string): (typeof DOMAIN_SERVICE_MAP)[number] | null {
+  const trimmed = rawUrl.trim().toLowerCase();
+  if (!trimmed) return null;
+  for (const entry of DOMAIN_SERVICE_MAP) {
+    if (entry.keywords.some((kw) => trimmed.includes(kw))) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+function detectServiceNameFromUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (trimmed.toLowerCase().startsWith('tel:') || /^\+?[0-9\-\s()]{7,}$/.test(trimmed)) {
+    return 'Phone';
+  }
+  if (trimmed.toLowerCase().startsWith('mailto:') || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return 'Email';
+  }
+  const entry = detectServiceEntryFromUrl(trimmed);
+  if (entry) return entry.name;
+
+  try {
+    const normalized = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const host = new URL(normalized).hostname.replace(/^www\./, '');
+    const mainPart = host.split('.')[0];
+    if (mainPart && mainPart.length >= 2) {
+      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1);
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return '';
+}
+
+function detectColorForUrl(rawUrl: string | undefined, fallbackIndex: number): { bg: string; fg: string } {
+  if (rawUrl) {
+    const entry = detectServiceEntryFromUrl(rawUrl);
+    if (entry) {
+      return { bg: entry.color, fg: getAutoContrastColor(entry.color) };
+    }
+  }
+  const fallback = CARD_COLOR_PALETTE[fallbackIndex % CARD_COLOR_PALETTE.length]!;
+  return fallback;
+}
+
+function inferSaveInputFromForm(
+  rawUrl: string,
+  rawTitle: string,
+  existingId?: string,
+): SaveItemInput {
+  const trimmed = rawUrl.trim();
+  const label = rawTitle.trim() || detectServiceNameFromUrl(trimmed) || 'Account';
+
+  if (trimmed.toLowerCase().startsWith('tel:') || /^\+?[0-9\-\s()]{7,}$/.test(trimmed)) {
+    return { id: existingId, type: 'phone', label, value: trimmed };
+  }
+  if (trimmed.toLowerCase().startsWith('mailto:') || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return { id: existingId, type: 'email', label, value: trimmed };
+  }
+
+  const serviceEntry = detectServiceEntryFromUrl(trimmed);
+  const hasScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed);
+
+  if (serviceEntry) {
+    const valueWithScheme = hasScheme ? trimmed : `https://${trimmed}`;
+    return {
+      id: existingId,
+      type: 'sns',
+      service: serviceEntry.serviceKey,
+      label,
+      value: valueWithScheme,
+    };
+  }
+
+  return {
+    id: existingId,
+    type: 'url',
+    label,
+    value: trimmed,
+  };
+}
+
+function deriveVerificationBadge(sessionId: string): { emoji: string; code: string } {
+  let hash = 2166136261;
+  for (let i = 0; i < sessionId.length; i += 1) {
+    hash ^= sessionId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const unsigned = hash >>> 0;
+  const emoji = VERIFY_EMOJIS[unsigned % VERIFY_EMOJIS.length] ?? '✨';
+  const num = 100 + ((unsigned >>> 8) % 900);
+  return { emoji, code: String(num) };
+}
+
+function formatDateTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString('ja-JP', {
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
   }
 }
 
-/**
- * `main.ts` から手動接触テスト関数を注入するためのフック（疎結合維持）。
- */
+function resolveIncomingAccentColor(links: SafeLink[]): string {
+  const first = links[0];
+  if (!first) return '#1d9bf0';
+  const entry = detectServiceEntryFromUrl(first.value) || detectServiceEntryFromUrl(first.domain);
+  if (entry) return entry.color;
+  if (typeof first.hue === 'number' && Number.isFinite(first.hue)) {
+    return hslToHex(first.hue, 72, 50);
+  }
+  return '#1d9bf0';
+}
+
+// ============================================================================
+// 引き継ぎクエリエンコード / デコード（main.ts 互換）
+// ============================================================================
+
+function encodeUtf8Base64Url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]!);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeUtf8Base64Url(encoded: string): string {
+  const normalized = encoded.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (normalized.length % 4)) % 4;
+  const padded = normalized + '='.repeat(padLen);
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+export function decodeShareProfileParam(encoded: string): SharedProfilePayload | null {
+  try {
+    const json = decodeUtf8Base64Url(encoded.trim());
+    const parsed: unknown = JSON.parse(json);
+    if (!parsed || typeof parsed !== 'object') {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    const rawItems = Array.isArray(obj.items) ? obj.items : [];
+    const rawTemplates = Array.isArray(obj.templates) ? obj.templates : [];
+
+    const items: SharedProfilePayload['items'] = [];
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : '';
+      const type =
+        typeof e.type === 'string' && VALID_CONTACT_TYPES.has(e.type as ContactItem['type'])
+          ? (e.type as ContactItem['type'])
+          : null;
+      const label = typeof e.label === 'string' && e.label.trim() ? e.label.trim() : '';
+      const value = typeof e.value === 'string' && e.value.trim() ? e.value.trim() : '';
+      if (!id || !type || !label || !value) continue;
+      items.push({ id, type, label, value });
+    }
+
+    const templates: SharedProfilePayload['templates'] = [];
+    for (const entry of rawTemplates) {
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const id = typeof e.id === 'string' && e.id.trim() ? e.id.trim() : '';
+      const name = typeof e.name === 'string' && e.name.trim() ? e.name.trim() : '';
+      const itemIds = Array.isArray(e.itemIds)
+        ? e.itemIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        : [];
+      if (!id || !name || itemIds.length === 0) continue;
+      templates.push({ id, name, itemIds });
+    }
+
+    if (items.length === 0 && templates.length === 0) {
+      return null;
+    }
+    return { v: 1, items, templates };
+  } catch {
+    return null;
+  }
+}
+
+export function notifyProfileRestored(itemCount: number, templateCount: number): void {
+  const parts: string[] = [`${itemCount}件のアカウント`];
+  if (templateCount > 0) {
+    parts.push(`${templateCount}件のパッケージ`);
+  }
+  pendingRestoredToast = `${parts.join('・')}を復元しました`;
+  if (mounted) {
+    showMiniToast(pendingRestoredToast, 3200);
+    pendingRestoredToast = null;
+  }
+}
+
 export function bindManualTapTrigger(trigger: () => boolean): void {
   manualTapTrigger = trigger;
 }
 
-/**
- * `main.ts` から起動時のローカル保存データ（`store`）を初期反映するフック（疎結合維持）。
- */
 export function hydrateInitialData(
   items: ContactItem[],
   templates: Template[],
-  history: ReceivedRecord[] = [],
+  history: ReceivedRecord[],
 ): void {
-  currentItems = items.map((i) => ({ ...i }));
-  currentTemplates = templates.map((t) => ({ ...t, itemIds: [...t.itemIds] }));
-  currentHistory = history.slice();
+  currentItems = items.map((it) => ({ ...it }));
+  currentTemplates = templates.map((tpl) => ({ ...tpl, itemIds: [...tpl.itemIds] }));
+  currentHistory = history.map((rec) => ({
+    ...rec,
+    links: rec.links.map((l) => ({ ...l })),
+  }));
+  loadUiLocalState();
+  rebuildModesFromStore();
   if (mounted) {
-    rebuildModesData(true);
-    renderHistoryMenu();
-  }
-}
-
-/* ==========================================================================
-   Mounted DOM + Physics Runtime Controller
-   ========================================================================== */
-
-let mounted = false;
-
-// DOM refs populated on mount
-let phoneEl!: HTMLDivElement;
-let stageRootEl!: HTMLDivElement;
-let svgEl!: SVGSVGElement;
-let homeEl!: HTMLDivElement;
-let dialStageEl!: HTMLDivElement;
-let dialWheelEl!: HTMLDivElement;
-let bottomCircleEl!: HTMLDivElement;
-let zoneEl!: HTMLDivElement;
-let pageDotEls: HTMLElement[] = [];
-let infoEl!: HTMLDivElement;
-let infTitleEl!: HTMLDivElement;
-let infSubEl!: HTMLDivElement;
-let pbarEl!: HTMLDivElement;
-let plabEl!: HTMLSpanElement;
-let pdotEl!: HTMLDivElement;
-let menuScrimEl!: HTMLDivElement;
-let menuSheetEl!: HTMLDivElement;
-let menuCloseTriggerEl!: HTMLButtonElement;
-let menuViewHistoryEl!: HTMLDivElement;
-let menuViewSettingsEl!: HTMLDivElement;
-let menuScrollEl!: HTMLDivElement;
-let menuSettingsScrollEl!: HTMLDivElement;
-let themeBtnEl!: HTMLButtonElement;
-let themeBtnLabelEl!: HTMLSpanElement;
-let menuSettingsBtnEl!: HTMLButtonElement;
-let settingsThemeBtns: HTMLButtonElement[] = [];
-let adminToggleInput!: HTMLInputElement;
-let settingsModeValEl!: HTMLSpanElement;
-let settingsDataCountEl!: HTMLSpanElement;
-let settingsAdminOnlyEls: HTMLElement[] = [];
-
-let editEl!: HTMLDivElement;
-let edCardEl!: HTMLDivElement;
-let edPkgEl!: HTMLDivElement;
-let edTitleInput!: HTMLInputElement;
-let edTypeSelect!: HTMLSelectElement;
-let edServiceSelect!: HTMLSelectElement;
-let edUrlInput!: HTMLInputElement;
-let edCardDelBtn!: HTMLButtonElement;
-let edCardErrEl!: HTMLDivElement;
-let edPkgNameInput!: HTMLInputElement;
-let edPkgListEl!: HTMLDivElement;
-let edPkgDelBtn!: HTMLButtonElement;
-let edPkgErrEl!: HTMLDivElement;
-
-let waitOverlayEl!: HTMLDivElement;
-let waitTopHintEl!: HTMLDivElement;
-let confirmOverlayEl!: HTMLDivElement;
-let cfVerifyEl!: HTMLDivElement;
-let cfCardEl!: HTMLDivElement;
-let flyOverlayEl!: HTMLDivElement;
-let recvOverlayEl!: HTMLDivElement;
-let recvTitleEl!: HTMLDivElement;
-let recvSubEl!: HTMLDivElement;
-let recvListEl!: HTMLDivElement;
-let failOverlayEl!: HTMLDivElement;
-let failTextEl!: HTMLDivElement;
-let onboardOverlayEl!: HTMLDivElement;
-let onboardGridEl!: HTMLDivElement;
-let onboardStatusEl!: HTMLDivElement;
-let onboardErrEl!: HTMLDivElement;
-let onboardStartBtn!: HTMLButtonElement;
-let historyModalEl!: HTMLDivElement;
-let historyModalTitleEl!: HTMLHeadingElement;
-let historySearchInput!: HTMLInputElement;
-let historyModalMetaEl!: HTMLDivElement;
-let historyModalListEl!: HTMLDivElement;
-let iabBannerEl!: HTMLDivElement;
-let phoneToastEl!: HTMLDivElement;
-
-// SVG refs
-let sWaitWg!: SVGGElement;
-let sWaitWgr!: SVGGElement;
-let sWaitArcg!: SVGGElement;
-let sWaitLkc!: SVGGElement;
-let sWaitLkr!: SVGCircleElement;
-let sWaitRipEls: SVGElement[] = [];
-let sFlyFi!: SVGGElement;
-let sFlyFh!: SVGGElement;
-let sFlyFt1!: SVGRectElement;
-let sFlyFt2!: SVGRectElement;
-let sFailStem!: SVGGElement;
-let sFailDot!: SVGGElement;
-let sConfirmTitle!: SVGTextElement;
-let sConfirmEmoji!: SVGTextElement;
-let sConfirmCode!: SVGTextElement;
-let sConfirmYes!: SVGGElement;
-let sConfirmNo!: SVGGElement;
-let sRecvRg!: SVGGElement;
-let sRecvRgw!: SVGGElement;
-let sRecvWl1!: SVGPathElement;
-let sRecvWl2!: SVGPathElement;
-let sRecvWl3!: SVGPathElement;
-let sRecvWc1!: SVGPathElement;
-let sRecvWc3!: SVGPathElement;
-let sRecvBubEls: SVGCircleElement[] = [];
-
-interface AnimatedSvgEl extends SVGElement {
-  _sp?: Sp;
-  _d?: number;
-}
-
-// Runtime variables
-let HS = 1;
-let HH = -1;
-let curScreen: ScreenId = 's-ring';
-let curStep: FlowStepName = 'home';
-let busy = false;
-let stepTimer: ReturnType<typeof setTimeout> | null = null;
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-let deferredHueTimer: ReturnType<typeof setTimeout> | null = null;
-let recvCardsTimer: ReturnType<typeof setTimeout> | null = null;
-let pendingRecvReveal = false;
-let backendReceiveTriggered = false;
-let lockedSendColors: [number, number] | null = null;
-let lockedSendBrands: [BrandColorSpec | null, BrandColorSpec | null] | null = null;
-let lockedSendSingleBrand: BrandColorSpec | null = null;
-let lockedSendIsEmpty = false;
-let historyModalOpen = false;
-const expandedHistoryIds = new Set<string>();
-
-// Dial state
-const modes: [ModeConfig, ModeConfig] = [
-  {
-    name: '単一リンク',
-    slotWidth: 94,
-    tiltStep: 11,
-    dropStep: 19,
-    cardClass: '',
-    savedPos: 0,
-    items: [],
-  },
-  {
-    name: 'パッケージ',
-    slotWidth: 178,
-    tiltStep: 15,
-    dropStep: 36,
-    cardClass: 'package-card',
-    savedPos: 0,
-    items: [],
-  },
-];
-
-let currentModeIndex = 1;
-let currentPos = 0;
-let cardElements: HTMLDivElement[] = [];
-let isTransitioning = false;
-let onboardingOpen = false;
-let onboardSelectedKeys: string[] = [];
-let isDragging = false;
-let startX = 0;
-let startY = 0;
-let startPos = 0;
-let lastDetent = 0;
-let snapAnimId: number | null = null;
-let gesture: '' | 'pull' | 'down' | 'rotate' = '';
-let onSel = false;
-let pullOn = false;
-let pullDrag: PullDragState | null = null;
-let downCard: HTMLElement | null = null;
-let dnDy = 0;
-let rotS: Array<{ t: number; p: number }> = [];
-let menuOpen = false;
-let infoKey = '';
-let pairKey = '';
-
-// Editor state
-let currentEditTarget: { modeIndex: number; itemId?: string; templateId?: string } | null = null;
-let pkgSelectedIds = new Set<string>();
-
-// Springs
-let infoSp!: Sp;
-let infoVis!: Sp;
-let dep!: Sp;
-let dnSp!: Sp;
-let pullP!: Sp;
-let dotS!: Sp;
-let cmp!: Sp;
-let menuSp!: Sp;
-let posSp!: Sp;
-let edSp!: Sp;
-let wgs!: Sp;
-let arcS!: Sp;
-let angSp!: Sp;
-let failStemSp!: Sp;
-let failDotSq!: Sp;
-let yesP!: Sp;
-let noP!: Sp;
-let LY: [Sp, Sp, Sp];
-
-// Fail physics state ("i" head detaches, falls to FLOOR, bounces, rolls off)
-const FAIL = {
-  x: GX,
-  y: GY - 65,
-  vx: 0,
-  vy: 0,
-  ang: 0,
-  om: 0,
-  bounces: 0,
-  rolling: false,
-  t: 0,
-};
-
-// Wait animation state
-const W = {
-  ang: 0,
-  om: 0,
-  arc: 0,
-  arcom: 0,
-  mode: 'spin' as 'spin' | 'settle' | 'drop' | 'land' | 'rest',
-  t: 0,
-  ripple: false,
-  link: false,
-  dy: 0,
-  y: -150,
-  vy: 0,
-  fl: FLOOR,
-  bn: false,
-};
-let settleCb: (() => void) | null = null;
-
-// Fly animation state
-const F = {
-  y: REST,
-  vy: 0,
-  t: 0,
-  tl: 0,
-  ph: 'idle' as 'idle' | 'drag' | 'back' | 'launch' | 'gone',
-};
-
-// Liquid animation state
-const LOFF: [number, number, number] = [0, 95, 185];
-const WT = { t0: 0, ph: 0, sa: 0 };
-const BS: Array<{ x: number; y: number; r: number; vy: number; ph: number }> = [];
-
-function getById<T extends Element>(root: ParentNode, id: string): T {
-  const found = root.querySelector(`#${id}`);
-  if (!found) {
-    throw new Error(`Missing element #${id}`);
-  }
-  return found as T;
-}
-
-function showPhoneToast(msg: string, ms = 3000): void {
-  if (!mounted) {
-    return;
-  }
-  if (toastTimer !== null) {
-    clearTimeout(toastTimer);
-    toastTimer = null;
-  }
-  phoneToastEl.textContent = msg;
-  phoneToastEl.classList.add('on');
-  toastTimer = setTimeout(() => {
-    phoneToastEl.classList.remove('on');
-    toastTimer = null;
-  }, ms);
-}
-
-function lerpHue(h1: number, h2: number, t: number): number {
-  const a = ((h1 % 360) + 360) % 360;
-  const b = ((h2 % 360) + 360) % 360;
-  let diff = b - a;
-  if (diff > 180) diff -= 360;
-  if (diff < -180) diff += 360;
-  return (((a + diff * t) % 360) + 360) % 360;
-}
-
-function resolveHueForSafeLink(link: SafeLink, fallbackIdx: number): number {
-  const brand = resolveBrandColor({ domain: link.domain, value: link.value, label: link.label });
-  if (brand) {
-    return brand.hue;
-  }
-  if (
-    typeof link.hue === 'number' &&
-    Number.isFinite(link.hue) &&
-    link.hue >= 0 &&
-    link.hue <= 360
-  ) {
-    return Math.round(link.hue);
-  }
-  // hue 未付与時はリンク内容からパレット色を決定的に算出
-  const key = `${link.type}:${link.domain}:${link.value}`;
-  let hash = 2166136261;
-  for (let i = 0; i < key.length; i += 1) {
-    hash ^= key.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  const paletteIdx = (hash >>> 0) % CARD_HUE_PALETTE.length;
-  return CARD_HUE_PALETTE[paletteIdx] ?? hueForOrderIndex(fallbackIdx);
-}
-
-function resolveReceivedVisual(links: SafeLink[]): {
-  hues: [number, number];
-  brands: [BrandColorSpec | null, BrandColorSpec | null];
-  singleBrand: BrandColorSpec | null;
-} {
-  if (links.length === 0) {
-    return { hues: [EMPTY_HUE, EMPTY_HUE], brands: [null, null], singleBrand: null };
-  }
-  const firstLink = links[0]!;
-  const firstBrand = resolveBrandColor({
-    domain: firstLink.domain,
-    value: firstLink.value,
-    label: firstLink.label,
-  });
-  const firstHue = resolveHueForSafeLink(firstLink, 0);
-  if (links.length === 1) {
-    return {
-      hues: [firstHue, firstHue],
-      brands: [firstBrand, firstBrand],
-      singleBrand: firstBrand,
-    };
-  }
-  const firstSig = firstBrand ? `b:${firstBrand.id}` : `h:${firstHue}`;
-  let secondBrand: BrandColorSpec | null = null;
-  let secondHue: number | null = null;
-  for (let i = 1; i < links.length; i += 1) {
-    const cand = links[i]!;
-    const candBrand = resolveBrandColor({
-      domain: cand.domain,
-      value: cand.value,
-      label: cand.label,
-    });
-    const candHue = resolveHueForSafeLink(cand, i);
-    const candSig = candBrand ? `b:${candBrand.id}` : `h:${candHue}`;
-    if (candSig !== firstSig) {
-      secondBrand = candBrand;
-      secondHue = candHue;
-      break;
-    }
-  }
-  return {
-    hues: [firstHue, secondHue ?? (firstBrand ? firstBrand.hue : (firstHue + 45) % 360)],
-    brands: [firstBrand, secondHue !== null ? secondBrand : firstBrand],
-    singleBrand: null,
-  };
-}
-
-function setHue(
-  h: number,
-  secondHue?: number,
-  brandStopA?: string | null,
-  brandStopB?: string | null,
-): void {
-  const h1 = ((Math.round(h) % 360) + 360) % 360;
-  const h2 = secondHue !== undefined ? ((Math.round(secondHue) % 360) + 360) % 360 : h1;
-  HH = h1;
-  phoneEl.style.setProperty('--h', String(h1));
-  const isMono = themeTone === 'mono';
-  const useCustomStops = !isMono && Boolean(brandStopA);
-  const stopA = brandStopA ?? `hsl(${h1} 72% 55%)`;
-  const stopB = brandStopB ?? stopA;
-
-  const L: Array<[number, number, number]> = isMono
-    ? themeBase === 'black'
-      ? [
-          [0, 92, 0],
-          [0.18, 82, 0],
-          [0.4, 70, 0],
-          [0.55, 60, 0],
-          [0.72, 50, 0],
-          [0.86, 42, 0],
-          [1, 34, 0],
-        ]
-      : [
-          [0, 74, 0],
-          [0.18, 60, 0],
-          [0.4, 44, 0],
-          [0.55, 34, 0],
-          [0.72, 26, 0],
-          [0.86, 20, 0],
-          [1, 14, 0],
-        ]
-    : [
-        [0, 88, 82],
-        [0.18, 76, 78],
-        [0.4, 58, 76],
-        [0.55, 52, 78],
-        [0.72, 48, 76],
-        [0.86, 46, 80],
-        [1, 42, 84],
-      ];
-  const lg = svgEl.querySelector('#lg');
-  if (lg) {
-    const ls = lg.children;
-    for (let i = 0; i < ls.length && i < L.length; i += 1) {
-      if (useCustomStops) {
-        const mixT = i / Math.max(1, L.length - 1);
-        ls[i]!.setAttribute('stop-color', lerpRgbCss(stopA, stopB, mixT, h1));
-      } else {
-        const [t, lVal, sVal] = L[i]!;
-        const mixT = clamp((t - 0.2) / 0.7, 0, 1);
-        const hue = lerpHue(h1, h2, mixT);
-        ls[i]!.setAttribute('stop-color', `hsl(${hue.toFixed(0)} ${sVal}% ${lVal}%)`);
-      }
-    }
-  }
-  const G: Array<[number, number, number]> = isMono
-    ? [
-        [0, 0, monoLightnessForHue(h1, themeBase)],
-        [0, 0, monoLightnessForHue(h1, themeBase)],
-        [
-          0,
-          0,
-          Math.round(
-            (monoLightnessForHue(h1, themeBase) + monoLightnessForHue(h2, themeBase)) / 2,
-          ),
-        ],
-        [0, 0, monoLightnessForHue(h2, themeBase)],
-        [0, 0, monoLightnessForHue(h2, themeBase)],
-      ]
-    : [
-        [h1, 74, 56],
-        [h1, 74, 54],
-        [lerpHue(h1, h2, 0.5), 74, 52],
-        [h2, 74, 52],
-        [h2, 74, 56],
-      ];
-  const gg = svgEl.querySelector('#gg');
-  if (gg) {
-    const gs = gg.children;
-    for (let j = 0; j < gs.length && j < G.length; j += 1) {
-      if (useCustomStops) {
-        const mixT = j / Math.max(1, G.length - 1);
-        gs[j]!.setAttribute('stop-color', lerpRgbCss(stopA, stopB, mixT, h1));
-      } else {
-        const [gh, gsVal, glVal] = G[j]!;
-        gs[j]!.setAttribute('stop-color', `hsl(${gh.toFixed(0)} ${gsVal}% ${glVal}%)`);
-      }
-    }
-  }
-}
-
-function applyAccentStyling(
-  hues: [number, number],
-  brands: [BrandColorSpec | null, BrandColorSpec | null] | null,
-  singleBrand: BrandColorSpec | null,
-  isPackage: boolean,
-): void {
-  const [topHue, bottomHue] = hues;
-  const sat = isPackage ? 72 : 70;
-  const isMono = themeTone === 'mono';
-
-  if (isMono) {
-    const sel = themedAccentCss(topHue, 70);
-    const selA = themedAccentCss(topHue, sat);
-    const selB = themedAccentCss(bottomHue, sat);
-    setHue(topHue, bottomHue);
-    phoneEl.style.setProperty('--sel', sel);
-    phoneEl.style.setProperty('--sel-a', selA);
-    phoneEl.style.setProperty('--sel-b', selB);
-    phoneEl.style.removeProperty('--sel-bg');
-    phoneEl.style.removeProperty('--sel-fg');
-    phoneEl.style.removeProperty('--selc');
-    pbarEl.style.boxShadow = '';
-    return;
-  }
-
-  if (singleBrand) {
-    const sel = brandPrimaryCss(singleBrand);
-    const selA = brandStopACss(singleBrand);
-    const selB = brandStopBCss(singleBrand);
-    setHue(singleBrand.hue, singleBrand.hue, selA, selB);
-    phoneEl.style.setProperty('--sel', sel);
-    phoneEl.style.setProperty('--sel-a', selA);
-    phoneEl.style.setProperty('--sel-b', selB);
-    phoneEl.style.setProperty('--sel-bg', brandCardBgCss(singleBrand));
-    phoneEl.style.setProperty('--sel-fg', brandFgCss(singleBrand));
-    phoneEl.style.setProperty('--selc', `color-mix(in srgb, ${sel} 18%, var(--p-bg))`);
-    pbarEl.style.boxShadow =
-      themeBase === 'black' && singleBrand.needsDarkBorder
-        ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.26)'
-        : '';
-    return;
-  }
-
-  const brandA = brands?.[0] ?? null;
-  const brandB = brands?.[1] ?? null;
-  const hasAnyBrand = Boolean(brandA || brandB);
-  const sel = primaryCssForBrandOrHue(brandA, topHue, 70);
-  const selA = brandA ? brandPrimaryCss(brandA) : themedAccentCss(topHue, sat);
-  const selB = brandB
-    ? brandB === brandA
-      ? brandStopBCss(brandB)
-      : brandPrimaryCss(brandB)
-    : themedAccentCss(bottomHue, sat);
-
-  setHue(topHue, bottomHue, hasAnyBrand ? selA : null, hasAnyBrand ? selB : null);
-  phoneEl.style.setProperty('--sel', sel);
-  phoneEl.style.setProperty('--sel-a', selA);
-  phoneEl.style.setProperty('--sel-b', selB);
-  phoneEl.style.removeProperty('--sel-bg');
-  if (hasAnyBrand) {
-    phoneEl.style.setProperty('--sel-fg', '#ffffff');
-    phoneEl.style.setProperty('--selc', `color-mix(in srgb, ${sel} 18%, var(--p-bg))`);
-  } else {
-    phoneEl.style.removeProperty('--sel-fg');
-    phoneEl.style.removeProperty('--selc');
-  }
-  const bothDark = Boolean(
-    themeBase === 'black' &&
-      brandA?.needsDarkBorder &&
-      (!brandB || brandB.needsDarkBorder),
-  );
-  pbarEl.style.boxShadow = bothDark ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.24)' : '';
-}
-
-function fitStage(): void {
-  if (!mounted) {
-    return;
-  }
-  const pw = phoneEl.clientWidth || 360;
-  const ph = phoneEl.clientHeight || 800;
-  HS = Math.min(pw / 360, ph / 800);
-  const offsetX = (pw - 360 * HS) / 2;
-  const offsetY = (ph - 800 * HS) / 2;
-  stageRootEl.style.transform = `translate(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px) scale(${HS.toFixed(4)})`;
-}
-
-function currentThemeKey(): ThemeModeKey {
-  return `${themeBase}-${themeTone}` as ThemeModeKey;
-}
-
-function applyThemeMode(): void {
-  if (!mounted) {
-    return;
-  }
-  const root = document.documentElement;
-  const modeAttr = themeBase === 'black' ? 'dark' : 'light';
-  const key = currentThemeKey();
-
-  root.setAttribute('data-theme', modeAttr);
-  root.setAttribute('data-theme-base', themeBase);
-  root.setAttribute('data-theme-tone', themeTone);
-
-  phoneEl.setAttribute('data-mode', modeAttr);
-  phoneEl.setAttribute('data-theme-base', themeBase);
-  phoneEl.setAttribute('data-theme-tone', themeTone);
-
-  const spec = THEME_MODES.find((m) => m.key === key) ?? THEME_MODES[0]!;
-  themeBtnLabelEl.textContent = spec.shortLabel;
-
-  settingsThemeBtns.forEach((btn) => {
-    const active = btn.dataset.themeKey === key;
-    btn.classList.toggle('active', active);
-    btn.setAttribute('aria-pressed', String(active));
-  });
-
-  // テーマ切替に合わせてダイヤルカード・アクセント・SVG グラデーションを即座に再計算
-  if (modes[currentModeIndex]!.items.length > 0) {
     buildWheelCards(currentModeIndex);
-    applyDeploy();
+    renderAllCards(1);
+    updateCenterTitle(true);
+    renderHistoryView();
+    updateSettingsMeta();
   }
-  if (lockedSendColors !== null) {
-    if (lockedSendIsEmpty) {
-      setHue(EMPTY_HUE, EMPTY_HUE);
-    } else {
-      applyAccentStyling(
-        lockedSendColors,
-        lockedSendBrands,
-        lockedSendSingleBrand,
-        Boolean(lockedSendBrands && !lockedSendSingleBrand),
-      );
+}
+
+// ============================================================================
+// モードデータ再構築（store の実データ ↔ ダイヤルカード配列）
+// ============================================================================
+
+function rebuildModesFromStore(focusItemId?: string): void {
+  const realAccountCards: DialCardItem[] = currentItems.map((it, idx) => ({
+    id: it.id,
+    label: String(idx + 1),
+    title: it.label,
+    isAddCard: false,
+    url: it.value,
+    memo: itemMemos[it.id] ?? '',
+    contactType: it.type,
+  }));
+  const accountPlusCount = Math.max(1, MIN_DIAL_SLOTS - realAccountCards.length);
+  const accountPlusCards: DialCardItem[] = Array.from({ length: accountPlusCount }, (_, i) => ({
+    id: `acc-add-${i}`,
+    label: '+',
+    title: 'アカウントを追加',
+    isAddCard: true,
+    url: '',
+    memo: '',
+  }));
+  modes[0].items = [...realAccountCards, ...accountPlusCards];
+
+  const realPackageCards: DialCardItem[] = currentTemplates.map((tpl, idx) => ({
+    id: tpl.id,
+    label: `P${idx + 1}`,
+    title: tpl.name,
+    isAddCard: false,
+    accountIds: [...tpl.itemIds],
+  }));
+  const packagePlusCount = Math.max(1, MIN_DIAL_SLOTS - realPackageCards.length);
+  const packagePlusCards: DialCardItem[] = Array.from({ length: packagePlusCount }, (_, i) => ({
+    id: `pkg-add-${i}`,
+    label: '+',
+    title: 'パッケージを追加',
+    isAddCard: true,
+    accountIds: [],
+  }));
+  modes[1].items = [...realPackageCards, ...packagePlusCards];
+
+  if (focusItemId) {
+    const activeItems = modes[currentModeIndex].items;
+    const foundIdx = activeItems.findIndex((c) => c.id === focusItemId);
+    if (foundIdx >= 0) {
+      currentPos = -foundIdx;
+      modes[currentModeIndex].savedPos = currentPos;
+      lastDetent = Math.round(currentPos);
     }
-  } else if (modes[currentModeIndex]!.items.length > 0) {
-    updSel(true);
+  } else {
+    const activeLen = modes[currentModeIndex].items.length;
+    currentPos = clampPosForTotal(currentPos, activeLen);
+    modes[currentModeIndex].savedPos = currentPos;
+    lastDetent = Math.round(currentPos);
   }
-  if (onboardingOpen) {
-    renderOnboardingChoices();
+
+  // 非アクティブ側モードの savedPos もアイテム数変更後にクランプしておく
+  const otherModeIdx: 0 | 1 = currentModeIndex === 0 ? 1 : 0;
+  modes[otherModeIdx].savedPos = clampPosForTotal(
+    modes[otherModeIdx].savedPos,
+    modes[otherModeIdx].items.length,
+  );
+}
+
+function getItemAccentColor(modeIndex: 0 | 1, itemIndex: number): { bg: string; fg: string } {
+  const mode = modes[modeIndex];
+  const item = mode.items[itemIndex];
+  if (!item || item.isAddCard) {
+    return ADD_CARD_COLOR;
   }
-}
-
-function setThemePreference(base: ThemeBase, tone: ThemeTone): void {
-  themeBase = base;
-  themeTone = tone;
-  saveThemePreference(base, tone);
-  applyThemeMode();
-}
-
-function cycleThemePreference(): void {
-  const curKey = currentThemeKey();
-  const idx = THEME_MODES.findIndex((m) => m.key === curKey);
-  const next = THEME_MODES[(idx + 1) % THEME_MODES.length] ?? THEME_MODES[0]!;
-  setThemePreference(next.base, next.tone);
-}
-
-function updateSettingsInfo(): void {
-  if (!mounted) {
-    return;
+  if (modeIndex === 0) {
+    return detectColorForUrl(item.url, itemIndex);
   }
-  adminToggleInput.checked = adminMode;
-  settingsModeValEl.textContent = adminMode ? '管理者モード' : '通常モード';
-  settingsDataCountEl.textContent = `リンク ${currentItems.length}件 ・ パッケージ ${currentTemplates.length}件 ・ 履歴 ${currentHistory.length}件`;
-  settingsAdminOnlyEls.forEach((el) => {
-    el.classList.toggle('on', adminMode);
-  });
-}
-
-function setMenuView(view: MenuView): void {
-  menuView = view;
-  if (!mounted) {
-    return;
+  // パッケージは含まれる先頭アカウントのブランド色、なければインデックスパレット
+  const firstAccId = item.accountIds?.[0];
+  if (firstAccId) {
+    const accIdx = modes[0].items.findIndex((a) => a.id === firstAccId);
+    if (accIdx >= 0) {
+      return detectColorForUrl(modes[0].items[accIdx]?.url, accIdx);
+    }
   }
-  menuViewHistoryEl.classList.toggle('active', view === 'history');
-  menuViewSettingsEl.classList.toggle('active', view === 'settings');
-  if (view === 'settings') {
-    updateSettingsInfo();
-    menuSettingsScrollEl.scrollTop = 0;
-  }
+  return CARD_COLOR_PALETTE[itemIndex % CARD_COLOR_PALETTE.length]!;
 }
 
-/* ==========================================================================
-   Dynamic Data -> Dial Modes Mapping
-   ========================================================================== */
-
-function buildModeEntries(): void {
-  const byId = new Map(currentItems.map((it) => [it.id, it]));
-  const itemHueById = new Map<string, number>();
-  const itemBrandById = new Map<string, BrandColorSpec | null>();
-
-  // Mode 0: Single links (narrow bars) — 主要SNSはブランドカラー優先、一般URLは追加順パレット循環
-  const singleEntries: DialItemEntry[] = currentItems.map((item, idx) => {
-    const brand = resolveBrandColor({ value: item.value, label: item.label });
-    const hue = brand ? brand.hue : hueForOrderIndex(idx);
-    itemHueById.set(item.id, hue);
-    itemBrandById.set(item.id, brand);
-    return {
-      kind: 'single',
-      id: item.id,
-      label: String(idx + 1),
-      title: item.label,
-      subtitle: `${hostOf(item.value) || item.value} ・ タップで編集`,
-      hue,
-      brand,
-      innerHues: null,
-      innerBrands: null,
-      itemIds: [item.id],
-      items: [item],
-      contactItem: item,
-    };
-  });
-  singleEntries.push({
-    kind: 'plus',
-    id: '__plus_single__',
-    label: '+',
-    title: 'リンクを追加 / 受信のみ',
-    subtitle: 'タップで追加 ・ ↑で受信のみ',
-    hue: null,
-    brand: null,
-    innerHues: null,
-    innerBrands: null,
-    itemIds: [],
-    items: [],
-  });
-  modes[0].items = singleEntries;
-
-  // Mode 1: Packages / Presets (wide bars) — 内包SNSブランドカラー／パレット色から2色自動生成
-  let prevPkgSig: [string, string] | null = null;
-  const pkgEntries: DialItemEntry[] = currentTemplates.map((tpl, idx) => {
-    const resolved = tpl.itemIds
-      .map((id) => byId.get(id))
-      .filter((it): it is ContactItem => Boolean(it));
-    const pkgColors = resolvePackageColors(resolved, idx, itemHueById, itemBrandById, prevPkgSig);
-    prevPkgSig = pkgColors.sig;
-    const [topHue, bottomHue] = pkgColors.hues;
-    const shortLabel = tpl.name.length <= 5 ? tpl.name : `P${idx + 1}`;
-    return {
-      kind: 'package',
-      id: tpl.id,
-      label: shortLabel,
-      title: tpl.name,
-      subtitle: `${resolved.length}件のリンク ・ タップで編集`,
-      hue: topHue,
-      brand: null,
-      innerHues: [topHue, bottomHue],
-      innerBrands: pkgColors.brands,
-      itemIds: resolved.map((i) => i.id),
-      items: resolved,
-      template: tpl,
-    };
-  });
-  pkgEntries.push({
-    kind: 'plus',
-    id: '__plus_pkg__',
-    label: '+',
-    title: 'パッケージ作成 / 受信のみ',
-    subtitle: 'タップで作成 ・ ↑で受信のみ',
-    hue: null,
-    brand: null,
-    innerHues: null,
-    innerBrands: null,
-    itemIds: [],
-    items: [],
-  });
-  modes[1].items = pkgEntries;
+function getAccountColorById(accId: string): string {
+  const idx = modes[0].items.findIndex((a) => a.id === accId);
+  if (idx === -1) return '';
+  return getItemAccentColor(0, idx).bg;
 }
 
-function syncPageDots(): void {
-  pageDotEls.forEach((dot, i) => dot.classList.toggle('active', i === currentModeIndex));
-}
+// ============================================================================
+// ダイヤル計算・描画（5枚以上は無限循環、1〜4枚は重複なしの有限扇形）
+// ============================================================================
 
-function wrapSlot(offset: number, total: number): number {
-  if (total <= 2) {
-    return offset;
-  }
-  const half = total / 2;
-  return (((offset + half) % total) + total) % total - half;
-}
-
-function selIdx(): number {
-  const n = modes[currentModeIndex]!.items.length || 1;
-  if (n <= 2) {
-    return clamp(-Math.round(currentPos), 0, n - 1);
-  }
-  return (((-Math.round(currentPos)) % n) + n) % n;
-}
-
-function currentEntry(): DialItemEntry {
-  const list = modes[currentModeIndex]!.items;
-  return list[selIdx()] ?? list[0]!;
+function isCircularMode(total: number): boolean {
+  return total >= 5;
 }
 
 function clampPosForTotal(pos: number, total: number): number {
-  if (total <= 2) {
-    return clamp(pos, -(total - 1) - 0.25, 0.25);
-  }
-  return pos;
+  if (total <= 1) return 0;
+  if (isCircularMode(total)) return pos;
+  return Math.max(-(total - 1), Math.min(0, pos));
 }
 
-function drawInfo(): void {
-  infoEl.style.opacity = String(clamp(infoSp.x, 0, 1) * clamp(infoVis.x, 0, 1));
-  infoEl.style.transform = `translateY(${((1 - infoSp.x) * 14).toFixed(2)}px)`;
+function applyRubberBandPos(rawPos: number, total: number): number {
+  if (total <= 1) return rawPos * 0.16;
+  if (isCircularMode(total)) return rawPos;
+  const minPos = -(total - 1);
+  if (rawPos > 0) return rawPos * 0.28;
+  if (rawPos < minPos) return minPos + (rawPos - minPos) * 0.28;
+  return rawPos;
 }
 
-function refreshInfo(force = false): void {
-  const i = selIdx();
-  const entry = currentEntry();
-  const key = `${currentModeIndex}:${i}:${entry.id}:${entry.title}:${entry.subtitle}`;
-  if (key === infoKey && !force) {
-    return;
-  }
-  infoKey = key;
-  if (lockedSendColors === null) {
-    const isEmpty = entry.kind === 'plus' || entry.itemIds.length === 0;
-    phoneEl.toggleAttribute('data-empty', isEmpty);
-  }
-  infTitleEl.textContent = entry.title;
-  infSubEl.textContent = entry.subtitle;
-  infoSp.set(0);
-  infoSp.go(1);
+function getSlotCountForMode(itemCount: number): number {
+  return Math.max(0, itemCount);
 }
 
-function lockSendColors(entry: DialItemEntry): void {
-  if (deferredHueTimer !== null) {
-    clearTimeout(deferredHueTimer);
-    deferredHueTimer = null;
-  }
-  const isEmpty = entry.kind === 'plus' || entry.itemIds.length === 0;
-  lockedSendIsEmpty = isEmpty;
-  const inn = entry.innerHues;
-  if (isEmpty) {
-    lockedSendColors = [EMPTY_HUE, EMPTY_HUE];
-    lockedSendBrands = null;
-    lockedSendSingleBrand = null;
-  } else if (inn) {
-    lockedSendColors = [inn[0], inn[1]];
-    lockedSendBrands = entry.innerBrands;
-    lockedSendSingleBrand = null;
-  } else {
-    const h = entry.hue === null ? EMPTY_HUE : entry.hue;
-    lockedSendColors = [h, h];
-    lockedSendBrands = null;
-    lockedSendSingleBrand = entry.brand;
-  }
-
-  phoneEl.toggleAttribute('data-empty', lockedSendIsEmpty);
-  if (lockedSendIsEmpty) {
-    setHue(EMPTY_HUE, EMPTY_HUE);
-    phoneEl.style.removeProperty('--sel');
-    phoneEl.style.setProperty('--sel-a', 'var(--sel)');
-    phoneEl.style.setProperty('--sel-b', 'var(--sel)');
-    phoneEl.style.removeProperty('--sel-bg');
-    phoneEl.style.removeProperty('--sel-fg');
-    phoneEl.style.removeProperty('--selc');
-    pbarEl.style.boxShadow = '';
-  } else {
-    applyAccentStyling(
-      lockedSendColors,
-      lockedSendBrands,
-      lockedSendSingleBrand,
-      Boolean(inn),
-    );
-  }
-  pairKey = `locked:${lockedSendColors[0]},${lockedSendColors[1]}:${lockedSendIsEmpty ? 1 : 0}`;
+function getItemIndexForSlot(modeIndex: 0 | 1, slotIdx: number): number {
+  const len = modes[modeIndex].items.length;
+  if (len <= 0) return -1;
+  return ((slotIdx % len) + len) % len;
 }
 
-function updSel(force = false): void {
-  if (lockedSendColors !== null) {
-    return;
-  }
-  if (deferredHueTimer !== null) {
-    clearTimeout(deferredHueTimer);
-    deferredHueTimer = null;
-  }
-  const entry = currentEntry();
-  const h = entry.hue === null ? EMPTY_HUE : entry.hue;
-  const inn = entry.innerHues;
-  refreshInfo(force);
-  const innKey = inn ? `${inn[0]},${inn[1]}` : '';
-  const brandKey = entry.brand
-    ? entry.brand.id
-    : entry.innerBrands
-      ? `${entry.innerBrands[0]?.id ?? ''},${entry.innerBrands[1]?.id ?? ''}`
-      : '';
-  const key = `${currentModeIndex}:${selIdx()}:${entry.id}:${h}:${innKey}:${brandKey}:${currentThemeKey()}`;
-  if (h !== HH || key !== pairKey || force) {
-    pairKey = key;
-    if (entry.hue === null) {
-      setHue(EMPTY_HUE, EMPTY_HUE);
-      phoneEl.style.removeProperty('--sel');
-      phoneEl.style.setProperty('--sel-a', 'var(--sel)');
-      phoneEl.style.setProperty('--sel-b', 'var(--sel)');
-      phoneEl.style.removeProperty('--sel-bg');
-      phoneEl.style.removeProperty('--sel-fg');
-      phoneEl.style.removeProperty('--selc');
-      pbarEl.style.boxShadow = '';
-    } else if (inn) {
-      applyAccentStyling(inn, entry.innerBrands, null, true);
-    } else {
-      applyAccentStyling([h, h], null, entry.brand, false);
-    }
-  }
+function getItemForSlot(modeIndex: 0 | 1, slotIdx: number): DialCardItem | undefined {
+  const itemIdx = getItemIndexForSlot(modeIndex, slotIdx);
+  return itemIdx >= 0 ? modes[modeIndex].items[itemIdx] : undefined;
 }
 
-function buildWheelCards(mi: number): void {
-  dialWheelEl.innerHTML = '';
-  const mode = modes[mi]!;
-  const isMono = themeTone === 'mono';
-  cardElements = mode.items.map((item, i) => {
+function wrapSlot(offset: number, total: number): number {
+  if (total <= 1) return 0;
+  if (!isCircularMode(total)) return offset;
+  const half = total / 2;
+  return ((((offset + half) % total) + total) % total) - half;
+}
+
+function getCenterCardIndex(): number {
+  const total = cardElements.length;
+  if (total <= 1) return 0;
+  const snappedPos = Math.round(currentPos);
+  if (!isCircularMode(total)) {
+    return Math.max(0, Math.min(total - 1, -snappedPos));
+  }
+  return (((-snappedPos) % total) + total) % total;
+}
+
+function buildWheelCards(modeIndex: 0 | 1): void {
+  dialWheel.innerHTML = '';
+  const mode = modes[modeIndex];
+  const itemCount = mode.items.length;
+  const slotCount = getSlotCountForMode(itemCount);
+
+  cardElements = Array.from({ length: slotCount }, (_, slotIdx) => {
+    const itemIdx = slotIdx % itemCount;
+    const item = mode.items[itemIdx]!;
     const card = document.createElement('div');
-    card.className = `card-item${mode.cardClass ? ` ${mode.cardClass}` : ''}`;
-    card.dataset.i = String(i);
-    card.textContent = item.label;
-    const h = item.hue;
-    const inn = item.innerHues;
-    let bg: string;
-    let fg: string;
-    let shadow = '';
+    card.className = 'card-item' + (mode.cardClass ? ` ${mode.cardClass}` : '');
+    if (item.isAddCard) card.classList.add('is-add-card');
+    card.dataset.index = String(slotIdx);
+    card.dataset.itemIndex = String(itemIdx);
 
-    if (h === null) {
-      bg = 'var(--p-ol)';
-      fg = 'var(--p-on)';
-    } else if (isMono) {
-      bg = inn
-        ? `linear-gradient(180deg,${themedAccentCss(inn[0], 72)},${themedAccentCss(inn[1], 72)})`
-        : themedAccentCss(h, 70);
-      fg = 'var(--p-onpr)';
-    } else if (inn) {
-      const brandA = item.innerBrands?.[0] ?? null;
-      const brandB = item.innerBrands?.[1] ?? null;
-      const topCss = brandA ? brandPrimaryCss(brandA) : themedAccentCss(inn[0], 72);
-      const botCss = brandB
-        ? brandB === brandA
-          ? brandStopBCss(brandB)
-          : brandPrimaryCss(brandB)
-        : themedAccentCss(inn[1], 72);
-      bg = `linear-gradient(180deg,${topCss},${botCss})`;
-      fg = brandA || brandB ? '#ffffff' : 'var(--p-onpr)';
-      if (
-        themeBase === 'black' &&
-        brandA?.needsDarkBorder &&
-        (!brandB || brandB.needsDarkBorder)
-      ) {
-        shadow = 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.24)';
-      }
-    } else if (item.brand) {
-      bg = brandCardBgCss(item.brand);
-      fg = brandFgCss(item.brand);
-      if (themeBase === 'black' && item.brand.needsDarkBorder) {
-        shadow = 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.26)';
-      }
-    } else {
-      bg = themedAccentCss(h, 70);
-      fg = 'var(--p-onpr)';
+    const palette = getItemAccentColor(modeIndex, itemIdx);
+    card.style.setProperty('--card-accent', palette.bg);
+    card.style.setProperty('--card-accent-fg', palette.fg);
+
+    if (isDarkHexColor(palette.bg)) {
+      card.classList.add('is-dark-accent');
     }
 
-    card.style.background = bg;
-    card.style.color = fg;
-    card.style.boxShadow = shadow;
-    dialWheelEl.appendChild(card);
+    const label = document.createElement('span');
+    label.className = 'card-label';
+    label.textContent = item.label;
+    card.appendChild(label);
+
+    if (modeIndex === 1 && !item.isAddCard && item.accountIds && item.accountIds.length > 0) {
+      const dotsWrap = document.createElement('div');
+      dotsWrap.className = 'card-pkg-dots';
+      item.accountIds.slice(0, 6).forEach((accId) => {
+        const dot = document.createElement('span');
+        dot.className = 'card-pkg-dot';
+        const c = getAccountColorById(accId);
+        if (c) dot.style.setProperty('--dot-color', c);
+        dotsWrap.appendChild(dot);
+      });
+      card.appendChild(dotsWrap);
+    }
+
+    dialWheel.appendChild(card);
     return card;
   });
 }
 
+function updateCenterTitle(immediate = false): void {
+  if (!centerTitle) return;
+  const centerIdx = getCenterCardIndex();
+  const item = getItemForSlot(currentModeIndex, centerIdx);
+  const nextTitle = item?.title ?? '';
+
+  const activeCard = cardElements[centerIdx];
+  if (activeCard) {
+    const accent = activeCard.style.getPropertyValue('--card-accent').trim();
+    if (accent) {
+      const autoFg = getAutoContrastColor(accent);
+      phoneFrame.style.setProperty('--active-accent', accent);
+      phoneFrame.style.setProperty('--active-accent-fg', autoFg);
+    }
+  }
+
+  if (nextTitle === displayedTitleText && !immediate) return;
+  displayedTitleText = nextTitle;
+
+  const isJapanese = /[^\x00-\x7F]/.test(nextTitle);
+
+  if (immediate) {
+    if (titleSwitchTimer !== null) window.clearTimeout(titleSwitchTimer);
+    centerTitle.classList.remove('is-switching');
+    centerTitle.classList.toggle('is-jp', isJapanese);
+    centerTitle.textContent = nextTitle;
+    return;
+  }
+
+  centerTitle.classList.add('is-switching');
+  if (titleSwitchTimer !== null) window.clearTimeout(titleSwitchTimer);
+  titleSwitchTimer = window.setTimeout(() => {
+    centerTitle.classList.toggle('is-jp', isJapanese);
+    centerTitle.textContent = nextTitle;
+    centerTitle.classList.remove('is-switching');
+  }, 90);
+}
+
 function renderSingleCard(
-  card: HTMLElement,
+  card: HTMLDivElement,
   index: number,
   total: number,
   pos: number,
   deploy: number,
-  mode: ModeConfig,
+  mode: DialModeConfig,
+  spreadOffset = 0,
 ): void {
-  const rel = wrapSlot(index + pos, total);
+  let rel = wrapSlot(index + pos, total);
+
+  if (spreadOffset !== 0 && rel !== 0) {
+    rel += Math.sign(rel) * spreadOffset;
+  }
+
   const x = rel * mode.slotWidth;
   const baseY = Math.pow(Math.abs(rel), 1.9) * mode.dropStep;
   const tilt = rel * mode.tiltStep;
-  const c = Math.max(0, deploy);
-  const sinkY = (1 - c) * 105;
-  const scaleY = 0.02 + c * 0.98;
-  const opacity = c <= 0.05 ? 0 : c < 0.2 ? (c - 0.05) / 0.15 : 1;
+
+  const clamped = Math.max(0, deploy);
+  const sinkY = (1 - clamped) * 105;
+  const scaleY = 0.02 + clamped * 0.98;
+  const opacity = clamped <= 0.05 ? 0 : clamped < 0.2 ? (clamped - 0.05) / 0.15 : 1;
+
   card.style.zIndex = String(10 - Math.round(Math.abs(rel)));
-  card.style.transform = `translate(${x.toFixed(2)}px, ${(baseY + sinkY).toFixed(2)}px) rotate(${tilt.toFixed(2)}deg) scaleY(${scaleY.toFixed(3)})`;
+  card.style.transform = `translate(${x}px, ${baseY + sinkY}px) rotate(${tilt}deg) scaleY(${scaleY})`;
   card.style.opacity = String(opacity);
 }
 
-function renderAllCards(deploy: number): void {
-  const total = cardElements.length;
-  const mode = modes[currentModeIndex]!;
-  cardElements.forEach((card, i) => renderSingleCard(card, i, total, currentPos, deploy, mode));
+function renderExclamationPose(
+  heroCard: HTMLDivElement | undefined,
+  progress: number,
+  liftY: number,
+  mode: DialModeConfig,
+): void {
+  const p = Math.max(0, Math.min(1, progress));
+
+  const size = 300 - (300 - MERGED_CIRCLE_SIZE) * p;
+  const circleBottom = -245 + (MERGED_CIRCLE_BASE_BOTTOM - -245) * p - liftY;
+  bottomCircle.style.width = `${size}px`;
+  bottomCircle.style.height = `${size}px`;
+  bottomCircle.style.bottom = `${circleBottom}px`;
+  bottomCircle.style.transform = 'translateX(-50%)';
+
+  if (!heroCard) return;
+
+  const moveY = -125 * p + liftY;
+  const scaleY = 1 - (1 - 0.7) * p;
+  const scaleX = 1 - (1 - mode.targetScaleX) * p;
+
+  const borderY = 2 / scaleY;
+  const borderX = 2 / scaleX;
+
+  const targetRadius = 8 * p;
+  const radiusX = targetRadius / scaleX;
+  const radiusY = targetRadius / scaleY;
+
+  heroCard.style.zIndex = '20';
+  heroCard.style.borderTopWidth = `${borderY.toFixed(2)}px`;
+  heroCard.style.borderBottomWidth = `${borderY.toFixed(2)}px`;
+  heroCard.style.borderLeftWidth = `${borderX.toFixed(2)}px`;
+  heroCard.style.borderRightWidth = `${borderX.toFixed(2)}px`;
+  heroCard.style.borderRadius = `${radiusX.toFixed(1)}px / ${radiusY.toFixed(1)}px`;
+  heroCard.style.transform = `translate(0px, ${moveY}px) rotate(0deg) scale(${scaleX}, ${scaleY})`;
+  heroCard.style.opacity = '1';
 }
 
-function applyDeploy(): void {
+function renderAllCards(deploy = 1, othersDeploy = deploy): void {
   const total = cardElements.length;
-  const mode = modes[currentModeIndex]!;
-  const sel = selIdx();
-  cardElements.forEach((card, i) => {
-    if (pullOn && i === sel) {
-      card.style.opacity = '0';
-      return;
+  const mode = modes[currentModeIndex];
+  cardElements.forEach((card, index) => {
+    if (index === activeCenterIndex && pullProgress > 0) {
+      renderExclamationPose(card, pullProgress, liftOffsetY, mode);
+    } else {
+      renderSingleCard(card, index, total, currentPos, othersDeploy, mode);
     }
-    renderSingleCard(card, i, total, currentPos, dep.x, mode);
   });
 }
 
-function rebuildModesData(preservePos = true): void {
-  buildModeEntries();
-  for (let m = 0; m < 2; m += 1) {
-    const len = modes[m]!.items.length;
-    if (!preservePos || len <= 1) {
-      modes[m]!.savedPos = 0;
-    } else if (len <= 2) {
-      modes[m]!.savedPos = clamp(Math.round(modes[m]!.savedPos), -(len - 1), 0);
-    } else {
-      modes[m]!.savedPos = Math.round(modes[m]!.savedPos);
-    }
-  }
-  const activeLen = modes[currentModeIndex]!.items.length;
-  currentPos = clampPosForTotal(modes[currentModeIndex]!.savedPos, activeLen);
-  lastDetent = Math.round(currentPos);
-  buildWheelCards(currentModeIndex);
-  updSel(true);
-  applyDeploy();
-  updateSettingsInfo();
-}
-
 function updateWheel(pos: number): void {
-  const total = cardElements.length || 1;
-  currentPos = clampPosForTotal(pos, total);
-  modes[currentModeIndex]!.savedPos = currentPos;
-  const d = Math.round(currentPos);
-  if (d !== lastDetent) {
-    lastDetent = d;
+  currentPos = pos;
+  modes[currentModeIndex].savedPos = pos;
+
+  const detent = Math.round(currentPos);
+  if (detent !== lastDetent) {
+    lastDetent = detent;
     playClickTick(1100);
-    updSel();
   }
-  applyDeploy();
+  renderAllCards(1);
+  updateCenterTitle();
 }
 
-function snapToNearest(): void {
-  const total = cardElements.length || 1;
-  let target = Math.round(currentPos);
-  if (total <= 2) {
-    target = clamp(target, -(total - 1), 0);
-  }
+function startInertiaAndSnap(): void {
+  const friction = 0.92;
+  const snapThreshold = 0.018;
+  const maxVelocity = 0.45;
+  const total = cardElements.length;
+
+  velocity = Math.max(-maxVelocity, Math.min(maxVelocity, velocity));
+
   function step(): void {
+    const minPos = isCircularMode(total) ? -Infinity : -(Math.max(1, total) - 1);
+    const maxPos = isCircularMode(total) ? Infinity : 0;
+
+    if (Math.abs(velocity) > snapThreshold) {
+      const nextPos = currentPos + velocity;
+      if (!isCircularMode(total) && (nextPos > maxPos || nextPos < minPos)) {
+        updateWheel(applyRubberBandPos(nextPos, total));
+        velocity *= 0.45;
+      } else {
+        updateWheel(nextPos);
+        velocity *= friction;
+      }
+      snapAnimId = requestAnimationFrame(step);
+      return;
+    }
+
+    velocity = 0;
+    const target = clampPosForTotal(Math.round(currentPos), total);
     const diff = target - currentPos;
-    if (Math.abs(diff) < 0.01) {
+
+    if (Math.abs(diff) < 0.005) {
       updateWheel(target);
       snapAnimId = null;
       return;
     }
-    updateWheel(currentPos + diff * 0.28);
+
+    updateWheel(currentPos + diff * 0.24);
     snapAnimId = requestAnimationFrame(step);
   }
+
   snapAnimId = requestAnimationFrame(step);
 }
 
-function flingDial(vInit: number): void {
-  let v = vInit;
-  let prev = performance.now();
-  const total = cardElements.length || 1;
-  function step(now: number): void {
-    const dt = Math.min(0.05, (now - prev) / 1000);
-    prev = now;
-    v *= Math.exp(-dt * 2.6);
-    const nextPos = currentPos + v * dt;
-    updateWheel(nextPos);
-    if (total <= 2 && (nextPos <= -(total - 1) - 0.15 || nextPos >= 0.15)) {
-      snapAnimId = null;
-      snapToNearest();
-      return;
-    }
-    if (Math.abs(v) < 1.1) {
-      snapAnimId = null;
-      snapToNearest();
-      return;
-    }
-    snapAnimId = requestAnimationFrame(step);
-  }
-  snapAnimId = requestAnimationFrame(step);
-}
-
-function drawDn(): void {
-  const si = selIdx();
-  const card = cardElements[si];
-  if (!card) {
-    return;
-  }
-  renderSingleCard(card, si, cardElements.length, currentPos, dnSp.x, modes[currentModeIndex]!);
-}
-
-function isHomeInteractive(): boolean {
-  return curStep === 'home' && !busy && !menuOpen && !onboardingOpen && !historyModalOpen;
-}
-
-function pkgMode(): boolean {
-  return currentModeIndex === 1;
-}
-
-function drawPull(): void {
-  const p = pullP.x;
-  const wb = pkgMode() ? 148 : 68;
-  const t = pkgMode() ? clamp(cmp.x, 0, 1.12) : clamp(p / PMAX, 0, 1);
-  const w = wb - (wb - 28) * t;
-  const h = 280 - 164 * t;
-  const cy = 584 - p;
-  pbarEl.style.width = `${Math.max(8, w).toFixed(2)}px`;
-  pbarEl.style.height = `${Math.max(8, h).toFixed(2)}px`;
-  pbarEl.style.left = `${(180 - w / 2).toFixed(2)}px`;
-  pbarEl.style.top = `${(cy - h / 2).toFixed(2)}px`;
-  pbarEl.style.borderRadius = `${(8 - 2 * Math.min(1, t)).toFixed(2)}px`;
-  plabEl.style.opacity = String(clamp(1 - t * 2.5, 0, 1));
-  pdotEl.style.left = '166px';
-  pdotEl.style.top = '431px';
-  pdotEl.style.transform = `scale(${Math.max(0, dotS.x).toFixed(3)})`;
-}
-
-function showPull(on: boolean): void {
-  pbarEl.style.display = on ? 'flex' : 'none';
-  pdotEl.style.display = on ? 'block' : 'none';
-}
-
-function beginPull(): void {
-  if (pullOn) {
-    return;
-  }
-  updateWheel(Math.round(currentPos));
-  updSel(true);
-  pullOn = true;
-  plabEl.textContent = currentEntry().label;
-  pullP.set(0);
-  dotS.set(0);
-  cmp.set(0);
-  showPull(true);
-  drawPull();
-  applyDeploy();
-  infoVis.go(0);
-}
-
-function endPullVisual(): void {
-  pullOn = false;
-  showPull(false);
-  applyDeploy();
-  infoVis.go(1);
-}
-
-function resetHome(delay = true): void {
-  // 送信フロー中のカラーロックと受信フラグはホーム復帰時のみ解除する
-  lockedSendColors = null;
-  lockedSendBrands = null;
-  lockedSendSingleBrand = null;
-  lockedSendIsEmpty = false;
-  backendReceiveTriggered = false;
-  phoneEl.style.removeProperty('--sel');
-  phoneEl.style.removeProperty('--sel-bg');
-  phoneEl.style.removeProperty('--sel-fg');
-  phoneEl.style.removeProperty('--selc');
-  pbarEl.style.boxShadow = '';
-  pairKey = '';
-
-  if (historyModalOpen) {
-    closeHistoryModal();
-  }
-  if (menuOpen) {
-    menuOpen = false;
-    menuSp.set(0);
-    menuSheetEl.classList.remove('on');
-    menuScrimEl.style.pointerEvents = 'none';
-    setMenuView('history');
-  }
-  pullOn = false;
-  pullP.set(0);
-  dotS.set(0);
-  cmp.set(0);
-  showPull(false);
-  infoVis.set(1);
-  dep.set(0);
-  if (!delay) {
-    dep.go(1);
-  } else {
-    dep.timer = setTimeout(() => {
-      dep.go(1);
-    }, 180);
-  }
-}
-
-function switchModeWithWave(nextModeIndex: number, startDeploy?: number): void {
-  if (isTransitioning || nextModeIndex === currentModeIndex || !isHomeInteractive() || pullOn) {
-    return;
-  }
-  isTransitioning = true;
+function snapToTargetPos(targetPos: number): void {
   if (snapAnimId !== null) {
     cancelAnimationFrame(snapAnimId);
     snapAnimId = null;
   }
-  pageDotEls.forEach((dot, i) => dot.classList.toggle('active', i === nextModeIndex));
-  const oldMode = modes[currentModeIndex]!;
-  const oldCards = cardElements.slice();
-  const oldPos = currentPos;
-  const oldTotal = oldCards.length;
-  const centre0 = selIdx();
-  const sd = startDeploy ?? 1;
+  velocity = 0;
+  const clampedTarget = clampPosForTotal(targetPos, cardElements.length);
 
-  const getWaveDelay = (rel: number): number => {
-    const q = Math.round(rel);
-    return (q === 0 ? 0 : q < 0 ? -q : 2 + q) * 95;
+  function step(): void {
+    const diff = clampedTarget - currentPos;
+    if (Math.abs(diff) < 0.005) {
+      updateWheel(clampedTarget);
+      snapAnimId = null;
+      return;
+    }
+    updateWheel(currentPos + diff * 0.24);
+    snapAnimId = requestAnimationFrame(step);
+  }
+
+  snapAnimId = requestAnimationFrame(step);
+}
+
+function clearPullCircleInlineStyles(): void {
+  bottomCircle.style.width = '';
+  bottomCircle.style.height = '';
+  bottomCircle.style.bottom = '';
+  bottomCircle.style.transform = '';
+  bottomCircle.style.opacity = '';
+}
+
+function resetHeroCardBorder(card: HTMLDivElement | undefined): void {
+  if (!card) return;
+  card.style.borderTopWidth = '';
+  card.style.borderBottomWidth = '';
+  card.style.borderLeftWidth = '';
+  card.style.borderRightWidth = '';
+  card.style.borderRadius = '';
+  card.style.transformOrigin = '';
+  card.style.opacity = '';
+}
+
+function clearCardLayoutStyles(card: HTMLDivElement | undefined): void {
+  if (!card) return;
+  card.style.width = '';
+  card.style.height = '';
+  card.style.marginLeft = '';
+  card.style.bottom = '';
+}
+
+function showMiniToast(message: string, durationMs = 2600): void {
+  if (!miniToast) return;
+  miniToast.textContent = message;
+  miniToast.classList.add('show');
+  if (miniToastTimer !== null) window.clearTimeout(miniToastTimer);
+  miniToastTimer = window.setTimeout(() => {
+    miniToast.classList.remove('show');
+    miniToastTimer = null;
+  }, durationMs);
+}
+
+function clearSendCompleteTimers(): void {
+  for (const id of sendCompleteTimers) {
+    window.clearTimeout(id);
+  }
+  sendCompleteTimers = [];
+}
+
+// ============================================================================
+// カード詳細展開（編集 / 新規追加インラインフォーム）
+// ============================================================================
+
+function renderExpandedInterpolated(
+  card: HTMLDivElement,
+  index: number,
+  t: number,
+  mode: DialModeConfig,
+  extraOffsetY = 0,
+): void {
+  const total = cardElements.length;
+  const rel = wrapSlot(index + currentPos, total);
+
+  const startXPos = rel * mode.slotWidth;
+  const startYPos = Math.pow(Math.abs(rel), 1.9) * mode.dropStep;
+  const startTilt = rel * mode.tiltStep;
+  const startBottom = 76;
+
+  const frameW = phoneFrame.clientWidth;
+  const frameH = phoneFrame.clientHeight;
+  const targetW = Math.min(296, frameW - 64);
+  const targetH = Math.min(530, frameH - 180);
+  const targetBottom = Math.round((frameH - targetH) / 2) + 8;
+
+  const curW = mode.baseWidth + (targetW - mode.baseWidth) * t;
+  const curH = mode.baseHeight + (targetH - mode.baseHeight) * t;
+  const curBottom = startBottom + (targetBottom - startBottom) * t;
+
+  const x = startXPos * (1 - t);
+  const y = startYPos * (1 - t) + extraOffsetY;
+  const tilt = startTilt * (1 - t);
+
+  card.style.width = `${curW.toFixed(1)}px`;
+  card.style.height = `${curH.toFixed(1)}px`;
+  card.style.marginLeft = `${(-curW / 2).toFixed(1)}px`;
+  card.style.bottom = `${curBottom.toFixed(1)}px`;
+  card.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${tilt.toFixed(2)}deg)`;
+  card.style.opacity = '1';
+}
+
+function showInlineDetailError(message: string): void {
+  const card = cardElements[expandedCardIndex];
+  if (!card) return;
+  const errEl = card.querySelector<HTMLDivElement>('.detail-form-error');
+  if (!errEl) return;
+  errEl.textContent = message;
+  errEl.classList.add('show');
+  playClickTick(680);
+}
+
+function clearInlineDetailError(): void {
+  const card = cardElements[expandedCardIndex];
+  if (!card) return;
+  const errEl = card.querySelector<HTMLDivElement>('.detail-form-error');
+  if (!errEl) return;
+  errEl.textContent = '';
+  errEl.classList.remove('show');
+}
+
+function openActionConfirmModal(options: ActionConfirmOptions): void {
+  if (!actionConfirmModal) return;
+  const {
+    kicker = '確認',
+    title = '保存しますか？',
+    sub = '',
+    cancelText = '保存しない',
+    okText = '保存する',
+    isDanger = false,
+    onOk = null,
+    onCancel = null,
+  } = options;
+
+  if (actionConfirmKicker) actionConfirmKicker.textContent = kicker;
+  if (actionConfirmTitle) actionConfirmTitle.textContent = title;
+  if (actionConfirmSub) actionConfirmSub.textContent = sub;
+  if (actionConfirmCancelBtn) actionConfirmCancelBtn.textContent = cancelText;
+  if (actionConfirmOkBtn) {
+    actionConfirmOkBtn.textContent = okText;
+    actionConfirmOkBtn.classList.toggle('is-danger', Boolean(isDanger));
+  }
+
+  onActionConfirmOk = onOk;
+  onActionConfirmCancel = onCancel;
+  isActionConfirmOpen = true;
+
+  playClickTick(1160);
+  actionConfirmModal.classList.add('open');
+  actionConfirmModal.setAttribute('aria-hidden', 'false');
+}
+
+function closeActionConfirmModal(): void {
+  isActionConfirmOpen = false;
+  if (actionConfirmModal) {
+    actionConfirmModal.classList.remove('open');
+    actionConfirmModal.setAttribute('aria-hidden', 'true');
+  }
+  onActionConfirmOk = null;
+  onActionConfirmCancel = null;
+}
+
+function buildCardDetailForm(card: HTMLDivElement, cardIdx: number): void {
+  const existing = card.querySelector('.card-detail-form');
+  if (existing) existing.remove();
+
+  const item = getItemForSlot(currentModeIndex, cardIdx);
+  if (!item) return;
+
+  const isNew = item.isAddCard;
+  const isAccountMode = currentModeIndex === 0;
+
+  const form = document.createElement('div');
+  form.className = 'card-detail-form';
+
+  // フォーム内のタッチ・クリック操作が背面のスワイプ判定に奪われないようにする
+  (['click', 'touchstart'] as const).forEach((evtName) => {
+    form.addEventListener(evtName, (e) => {
+      e.stopPropagation();
+    });
+  });
+
+  // 展開カード内部の非入力領域でも下スワイプで滑らかに閉じられるように対応
+  let formSwipePointerId: number | null = null;
+  let formSwipeStartX = 0;
+  let formSwipeStartY = 0;
+  let formSwipeDeltaY = 0;
+
+  form.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    const target = e.target as HTMLElement | null;
+    if (
+      target?.closest(
+        'input, textarea, label, button, .pkg-stack-list, .pkg-picker-list, .detail-quick-chips',
+      )
+    ) {
+      return;
+    }
+    if (
+      formSwipePointerId !== null ||
+      !isDetailOpen ||
+      isTransitioning ||
+      isDetailEditing ||
+      isActionConfirmOpen
+    ) {
+      return;
+    }
+    formSwipePointerId = e.pointerId;
+    formSwipeStartX = e.clientX;
+    formSwipeStartY = e.clientY;
+    formSwipeDeltaY = 0;
+    form.setPointerCapture(e.pointerId);
+  });
+
+  form.addEventListener('pointermove', (e) => {
+    e.stopPropagation();
+    if (e.pointerId !== formSwipePointerId || !isDetailOpen || isTransitioning) return;
+    const dx = e.clientX - formSwipeStartX;
+    const dy = e.clientY - formSwipeStartY;
+    formSwipeDeltaY = dy;
+    const downPull = Math.max(0, dy);
+    if (downPull > 0 && Math.abs(dy) >= Math.abs(dx) * 0.8) {
+      const followY = Math.min(72, downPull * 0.55);
+      renderExpandedInterpolated(card, cardIdx, 1, modes[currentModeIndex], followY);
+    }
+  });
+
+  const handleFormSwipeEnd = (e: PointerEvent): void => {
+    e.stopPropagation();
+    if (e.pointerId !== formSwipePointerId) return;
+    formSwipePointerId = null;
+    if (form.hasPointerCapture(e.pointerId)) {
+      form.releasePointerCapture(e.pointerId);
+    }
+    if (formSwipeDeltaY >= 45) {
+      const currentFollowY = Math.min(72, Math.max(0, formSwipeDeltaY) * 0.55);
+      requestCloseDetailWithGuard(currentFollowY);
+    } else if (isDetailOpen && !isTransitioning) {
+      renderExpandedInterpolated(card, cardIdx, 1, modes[currentModeIndex], 0);
+    }
   };
-  const oldDelays = oldCards.map((_, i) => getWaveDelay(wrapSlot(i + oldPos, oldTotal)));
-  const retractDur = 280;
-  const phase1End = (oldDelays.length > 0 ? Math.max(...oldDelays) : 0) + retractDur;
-  playClickTick(1050);
-  setTimeout(() => playClickTick(900), 140);
-  setTimeout(() => playClickTick(760), 280);
 
+  form.addEventListener('pointerup', handleFormSwipeEnd);
+  form.addEventListener('pointercancel', handleFormSwipeEnd);
+
+  // パターン A：アカウント詳細・新規追加フォーム
+  if (isAccountMode) {
+    const initialUrl = isNew ? '' : (item.url ?? '');
+    const initialTitle = isNew ? '' : (item.title ?? '');
+    const initialMemo = isNew ? '' : (item.memo ?? '');
+
+    const quickChipsMarkup = isNew
+      ? `
+      <div class="detail-quick-chips" role="group" aria-label="SNSプリセット">
+        ${QUICK_SNS_CHIPS.map(
+          (chip) =>
+            `<button type="button" class="detail-quick-chip" data-prefix="${escapeHtml(chip.prefix)}" data-label="${escapeHtml(chip.label)}" data-color="${escapeHtml(chip.color)}">${escapeHtml(chip.label)}</button>`,
+        ).join('')}
+      </div>`
+      : '';
+
+    form.innerHTML = `
+      <div class="detail-top-actions">
+        <button type="button" class="detail-icon-btn copy-btn ${isNew ? 'hidden' : ''}" aria-label="URLをコピー" title="URLをコピー">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+            <rect x="9" y="9" width="11" height="11" rx="1.5" stroke="currentColor" stroke-width="1.3"/>
+            <path d="M5 15H4.5C3.67 15 3 14.33 3 13.5V4.5C3 3.67 3.67 3 4.5 3H13.5C14.33 3 15 3.67 15 4.5V5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button type="button" class="detail-icon-btn delete-btn ${isNew ? 'hidden' : ''}" aria-label="削除">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button type="button" class="detail-icon-btn save-btn" aria-label="保存">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M4 12.5L9.5 18L20 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="detail-form-error" role="alert"></div>
+
+      <div class="detail-field-group">
+        <label class="detail-field-label" for="detail-acc-url">URL / 連絡先</label>
+        <input id="detail-acc-url" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" class="detail-input url-input" placeholder="https://... / メール / 電話番号" value="${escapeHtml(initialUrl)}" />
+        ${quickChipsMarkup}
+      </div>
+
+      <div class="detail-field-group">
+        <label class="detail-field-label" for="detail-acc-title">サービス名</label>
+        <input id="detail-acc-title" type="text" class="detail-input title-input" placeholder="例: Instagram" value="${escapeHtml(initialTitle)}" />
+      </div>
+
+      <div class="detail-memo-group">
+        <label class="detail-field-label" for="detail-acc-memo">メモ</label>
+        <textarea id="detail-acc-memo" class="detail-textarea memo-input" placeholder="自分用の覚書（任意）">${escapeHtml(initialMemo)}</textarea>
+      </div>
+    `;
+
+    const urlInput = form.querySelector<HTMLInputElement>('.url-input')!;
+    const titleInput = form.querySelector<HTMLInputElement>('.title-input')!;
+    const memoInput = form.querySelector<HTMLTextAreaElement>('.memo-input')!;
+    const copyBtn = form.querySelector<HTMLButtonElement>('.copy-btn')!;
+    const deleteBtn = form.querySelector<HTMLButtonElement>('.delete-btn')!;
+    const saveBtn = form.querySelector<HTMLButtonElement>('.save-btn')!;
+
+    let isTitleManuallyEdited = !isNew && Boolean(initialTitle);
+
+    const syncLiveAccentFromUrl = (rawValue: string): void => {
+      const entry = detectServiceEntryFromUrl(rawValue);
+      if (!entry) return;
+      card.style.setProperty('--card-accent', entry.color);
+      card.style.setProperty('--card-accent-fg', getAutoContrastColor(entry.color));
+      card.classList.toggle('is-dark-accent', isDarkHexColor(entry.color));
+    };
+
+    [urlInput, titleInput, memoInput].forEach((el) => {
+      el.addEventListener('focus', () => {
+        isDetailEditing = true;
+        clearInlineDetailError();
+      });
+      el.addEventListener('blur', () => {
+        window.setTimeout(() => {
+          if (!form.contains(document.activeElement)) {
+            isDetailEditing = false;
+          }
+        }, 100);
+      });
+    });
+
+    titleInput.addEventListener('input', () => {
+      isTitleManuallyEdited = titleInput.value.trim().length > 0;
+    });
+
+    urlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        titleInput.focus();
+      }
+    });
+
+    titleInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        saveBtn.click();
+      }
+    });
+
+    urlInput.addEventListener('input', () => {
+      syncLiveAccentFromUrl(urlInput.value);
+      if (isTitleManuallyEdited) return;
+      const detected = detectServiceNameFromUrl(urlInput.value);
+      if (detected) titleInput.value = detected;
+    });
+
+    form.querySelectorAll<HTMLButtonElement>('.detail-quick-chip').forEach((chipBtn) => {
+      chipBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const prefix = chipBtn.dataset.prefix ?? '';
+        const label = chipBtn.dataset.label ?? '';
+        playClickTick(1180);
+        urlInput.value = prefix;
+        if (!isTitleManuallyEdited && label) {
+          titleInput.value = label;
+        }
+        syncLiveAccentFromUrl(prefix);
+        urlInput.focus();
+        urlInput.setSelectionRange(prefix.length, prefix.length);
+      });
+    });
+
+    copyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const val = urlInput.value.trim() || item.url || '';
+      if (!val) return;
+      playClickTick(1160);
+      copyTextToClipboard(val, 'URLをコピーしました');
+    });
+
+    const commitAccountSave = (): void => {
+      clearInlineDetailError();
+      const rawUrl = urlInput.value.trim();
+      const rawTitle = titleInput.value.trim();
+      const rawMemo = memoInput.value.trim();
+
+      if (isNew && !rawUrl && !rawTitle && !rawMemo) {
+        closeCardDetail(0);
+        return;
+      }
+
+      if (!rawUrl) {
+        showInlineDetailError('URLを入力してください');
+        return;
+      }
+
+      const saveInput = inferSaveInputFromForm(rawUrl, rawTitle, isNew ? undefined : item.id);
+      pendingSaveMemo = {
+        existingId: isNew ? undefined : item.id,
+        memo: rawMemo,
+        prevIds: new Set(currentItems.map((it) => it.id)),
+      };
+      pendingDetailClose = true;
+      playClickTick(1320);
+      boundHandlers?.onSaveItem(saveInput);
+    };
+
+    const executeAccountDelete = (): void => {
+      delete itemMemos[item.id];
+      saveMemosToStorage();
+      pendingDetailClose = true;
+      boundHandlers?.onDeleteItem(item.id);
+    };
+
+    activeDetailSession = {
+      isNew,
+      hasChanges() {
+        const curUrl = urlInput.value.trim();
+        const curTitle = titleInput.value.trim();
+        const curMemo = memoInput.value.trim();
+        if (isNew) {
+          return Boolean(curUrl || curTitle || curMemo);
+        }
+        return (
+          curUrl !== initialUrl.trim() ||
+          curTitle !== initialTitle.trim() ||
+          curMemo !== initialMemo.trim()
+        );
+      },
+      save: commitAccountSave,
+    };
+
+    saveBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      commitAccountSave();
+    });
+
+    deleteBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const targetName = titleInput.value.trim() || item.title || 'このアカウント';
+      openActionConfirmModal({
+        kicker: '削除の確認',
+        title: '削除しますか？',
+        sub: `「${targetName}」を削除します。この操作は取り消せません。`,
+        cancelText: 'キャンセル',
+        okText: '削除する',
+        isDanger: true,
+        onOk: executeAccountDelete,
+      });
+    });
+
+    card.appendChild(form);
+    return;
+  }
+
+  // パターン B：パッケージ詳細・新規追加（縦積みスタック）
+  const initialPkgTitle = isNew ? '' : (item.title ?? '');
+  const initialAccountIds = isNew ? [] : [...(item.accountIds ?? [])];
+  let workingAccountIds = [...initialAccountIds];
+
+  form.innerHTML = `
+    <div class="pkg-header-row">
+      <div class="pkg-title-group">
+        <label class="detail-field-label" for="detail-pkg-title">パッケージ名</label>
+        <input id="detail-pkg-title" type="text" class="detail-input title-input" placeholder="例: Work" value="${escapeHtml(initialPkgTitle)}" />
+      </div>
+      <div class="pkg-top-actions">
+        <button type="button" class="detail-icon-btn delete-btn ${isNew ? 'hidden' : ''}" aria-label="削除">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <path d="M4 7H20M9 7V4H15V7M6 7L7 20H17L18 7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button type="button" class="detail-icon-btn save-btn" aria-label="保存">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <path d="M4 12.5L9.5 18L20 6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="detail-form-error" role="alert"></div>
+
+    <div class="pkg-stack-wrapper">
+      <div class="pkg-stack-list"></div>
+      <button type="button" class="pkg-add-trigger" aria-label="アカウントを追加">＋</button>
+
+      <div class="pkg-picker-drawer">
+        <div class="pkg-picker-header">
+          <span>アカウントを選択</span>
+          <button type="button" class="pkg-picker-close" aria-label="閉じる">×</button>
+        </div>
+        <div class="pkg-picker-list"></div>
+      </div>
+    </div>
+  `;
+
+  const titleInput = form.querySelector<HTMLInputElement>('.title-input')!;
+  const deleteBtn = form.querySelector<HTMLButtonElement>('.delete-btn')!;
+  const saveBtn = form.querySelector<HTMLButtonElement>('.save-btn')!;
+  const stackList = form.querySelector<HTMLDivElement>('.pkg-stack-list')!;
+  const addTrigger = form.querySelector<HTMLButtonElement>('.pkg-add-trigger')!;
+  const pickerDrawer = form.querySelector<HTMLDivElement>('.pkg-picker-drawer')!;
+  const pickerClose = form.querySelector<HTMLButtonElement>('.pkg-picker-close')!;
+  const pickerList = form.querySelector<HTMLDivElement>('.pkg-picker-list')!;
+
+  titleInput.addEventListener('focus', () => {
+    isDetailEditing = true;
+    clearInlineDetailError();
+  });
+  titleInput.addEventListener('blur', () => {
+    window.setTimeout(() => {
+      if (!form.contains(document.activeElement)) {
+        isDetailEditing = false;
+      }
+    }, 100);
+  });
+  titleInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      titleInput.blur();
+    }
+  });
+
+  const getAvailableAccounts = (): DialCardItem[] =>
+    modes[0].items.filter((acc) => !acc.isAddCard);
+
+  function renderPackageStack(): void {
+    stackList.innerHTML = '';
+    const allAccounts = getAvailableAccounts();
+
+    if (workingAccountIds.length === 0) {
+      stackList.innerHTML = `<div class="pkg-empty-hint">下の「＋」からアカウントを追加</div>`;
+      return;
+    }
+
+    workingAccountIds.forEach((accId) => {
+      const acc = allAccounts.find((a) => a.id === accId);
+      if (!acc) return;
+
+      const row = document.createElement('div');
+      row.className = 'pkg-stack-item';
+      const memoText = acc.memo ? escapeHtml(acc.memo) : '';
+      const urlText = acc.url ? escapeHtml(acc.url) : 'URL未設定';
+      const swatchColor = getAccountColorById(acc.id);
+
+      row.innerHTML = `
+        <button type="button" class="pkg-item-remove" aria-label="外す">×</button>
+        <div class="pkg-item-main">
+          <div class="pkg-item-swatch" style="--swatch-color: ${swatchColor};"></div>
+          <div class="pkg-item-texts">
+            <div class="pkg-item-title">${escapeHtml(acc.title)}</div>
+            ${memoText ? `<div class="pkg-item-memo">${memoText}</div>` : ''}
+          </div>
+        </div>
+        <div class="pkg-item-url">${urlText}</div>
+      `;
+
+      row.querySelector<HTMLButtonElement>('.pkg-item-remove')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        workingAccountIds = workingAccountIds.filter((id) => id !== accId);
+        playClickTick(950);
+        renderPackageStack();
+      });
+
+      stackList.appendChild(row);
+    });
+  }
+
+  function renderAccountPicker(): void {
+    pickerList.innerHTML = '';
+    const allAccounts = getAvailableAccounts();
+
+    if (allAccounts.length === 0) {
+      pickerList.innerHTML = `<div class="pkg-empty-hint">追加できるアカウントがありません</div>`;
+      return;
+    }
+
+    allAccounts.forEach((acc) => {
+      const alreadyAdded = workingAccountIds.includes(acc.id);
+      const opt = document.createElement('button');
+      opt.type = 'button';
+      opt.className = 'pkg-picker-option' + (alreadyAdded ? ' is-added' : '');
+      opt.disabled = alreadyAdded;
+
+      const swatchColor = getAccountColorById(acc.id);
+      const subText = [acc.memo, acc.url].filter(Boolean).join(' / ') || '詳細なし';
+      opt.innerHTML = `
+        <div class="pkg-item-swatch" style="width:26px;height:26px;--swatch-color:${swatchColor};"></div>
+        <div class="pkg-picker-option-info">
+          <div class="pkg-picker-option-title">${escapeHtml(acc.title)}${alreadyAdded ? '（追加済み）' : ''}</div>
+          <div class="pkg-picker-option-sub">${escapeHtml(subText)}</div>
+        </div>
+      `;
+
+      opt.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (alreadyAdded) return;
+        workingAccountIds.push(acc.id);
+        clearInlineDetailError();
+        playClickTick(1200);
+        pickerDrawer.classList.remove('open');
+        renderPackageStack();
+        requestAnimationFrame(() => {
+          stackList.scrollTop = stackList.scrollHeight;
+        });
+      });
+
+      pickerList.appendChild(opt);
+    });
+  }
+
+  addTrigger.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1100);
+    renderAccountPicker();
+    pickerDrawer.classList.add('open');
+  });
+
+  pickerClose.addEventListener('click', (e) => {
+    e.stopPropagation();
+    pickerDrawer.classList.remove('open');
+  });
+
+  const commitPackageSave = (): void => {
+    clearInlineDetailError();
+    const rawTitle = titleInput.value.trim();
+
+    if (isNew && !rawTitle && workingAccountIds.length === 0) {
+      closeCardDetail(0);
+      return;
+    }
+
+    if (workingAccountIds.length === 0) {
+      showInlineDetailError('アカウントを1件以上追加してください');
+      return;
+    }
+
+    const templateToSave: Template = {
+      id: isNew ? `preset-${Date.now()}` : item.id,
+      name: rawTitle || 'Package',
+      itemIds: [...workingAccountIds],
+    };
+
+    pendingDetailClose = true;
+    playClickTick(1320);
+    boundHandlers?.onSaveTemplate(templateToSave);
+  };
+
+  const executePackageDelete = (): void => {
+    pendingDetailClose = true;
+    boundHandlers?.onDeleteTemplate(item.id);
+  };
+
+  activeDetailSession = {
+    isNew,
+    hasChanges() {
+      const curTitle = titleInput.value.trim();
+      const accountsChanged =
+        workingAccountIds.length !== initialAccountIds.length ||
+        workingAccountIds.some((id, idx) => id !== initialAccountIds[idx]);
+      if (isNew) {
+        return Boolean(curTitle || workingAccountIds.length > 0);
+      }
+      return curTitle !== initialPkgTitle.trim() || accountsChanged;
+    },
+    save: commitPackageSave,
+  };
+
+  saveBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    commitPackageSave();
+  });
+
+  deleteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const targetName = titleInput.value.trim() || item.title || 'このパッケージ';
+    openActionConfirmModal({
+      kicker: '削除の確認',
+      title: '削除しますか？',
+      sub: `「${targetName}」を削除します。この操作は取り消せません。`,
+      cancelText: 'キャンセル',
+      okText: '削除する',
+      isDanger: true,
+      onOk: executePackageDelete,
+    });
+  });
+
+  renderPackageStack();
+  card.appendChild(form);
+}
+
+function openCardDetail(cardIdx: number): void {
+  if (isTransitioning || isDetailOpen || isMenuOpen || isSendingStep1 || isSendingStep2) return;
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const card = cardElements[cardIdx];
+  if (!card) return;
+
+  isTransitioning = true;
+  isDetailOpen = true;
+  isDetailEditing = false;
+  expandedCardIndex = cardIdx;
+
+  if (snapAnimId !== null) {
+    cancelAnimationFrame(snapAnimId);
+    snapAnimId = null;
+  }
+  velocity = 0;
+
+  const tappedRel = wrapSlot(cardIdx + Math.round(currentPos), total);
+  currentPos = Math.round(currentPos) - tappedRel;
+  modes[currentModeIndex].savedPos = currentPos;
+  lastDetent = Math.round(currentPos);
+
+  buildCardDetailForm(card, cardIdx);
+
+  playClickTick(1280);
+  phoneFrame.classList.add('detail-open');
+  bottomSwipeZone.classList.add('hidden');
+  card.classList.add('is-expanded');
+
+  const maxSpread = currentModeIndex === 0 ? 1.0 : 0.31;
+  const dur = 360;
   const startTime = performance.now();
 
-  function expand(): void {
-    const nm = modes[currentModeIndex]!;
-    const nc = cardElements;
-    const nt = nc.length;
-    const nd = nc.map((_, i) => getWaveDelay(wrapSlot(i + currentPos, nt)));
-    const expandDur = 340;
-    const end = (nd.length > 0 ? Math.max(...nd) : 0) + expandDur;
-    playClickTick(880);
-    setTimeout(() => playClickTick(1060), 140);
-    setTimeout(() => playClickTick(1260), 280);
-    const st = performance.now();
-    function anim(now: number): void {
-      const elapsed = now - st;
-      nc.forEach((card, i) => {
-        const lt = (elapsed - (nd[i] ?? 0)) / expandDur;
-        let v: number;
-        if (lt <= 0) {
-          v = 0;
-        } else if (lt >= 1) {
-          v = 1;
-        } else {
-          const c1 = 1.25;
-          const c3 = c1 + 1;
-          v = 1 + c3 * Math.pow(lt - 1, 3) + c1 * Math.pow(lt - 1, 2);
-        }
-        renderSingleCard(card, i, nt, currentPos, v, nm);
-      });
-      if (elapsed < end) {
-        requestAnimationFrame(anim);
+  function animateOpen(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    renderExpandedInterpolated(card!, cardIdx, easeOut, mode);
+
+    const currentSpread = maxSpread * easeOut;
+    cardElements.forEach((otherCard, i) => {
+      if (i === cardIdx) return;
+      renderSingleCard(otherCard, i, total, currentPos, 1, mode, currentSpread);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(animateOpen);
+    } else {
+      renderExpandedInterpolated(card!, cardIdx, 1, mode);
+      detailBackdrop.classList.add('active');
+      card!.classList.add('form-ready');
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(animateOpen);
+}
+
+function closeCardDetail(fromOffsetY = 0, onClosedCallback?: () => void): void {
+  if (!isDetailOpen || isTransitioning) return;
+  isTransitioning = true;
+  activeDetailSession = null;
+  closeActionConfirmModal();
+
+  if (document.activeElement && typeof (document.activeElement as HTMLElement).blur === 'function') {
+    (document.activeElement as HTMLElement).blur();
+  }
+
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const cardIdx = expandedCardIndex;
+  const card = cardElements[cardIdx];
+
+  playClickTick(920);
+  detailBackdrop.classList.remove('active');
+  phoneFrame.classList.remove('detail-open');
+  if (card) {
+    card.classList.remove('form-ready', 'is-expanded');
+  }
+
+  if (!card) {
+    expandedCardIndex = -1;
+    isDetailOpen = false;
+    isDetailEditing = false;
+    bottomSwipeZone.classList.remove('hidden');
+    isTransitioning = false;
+    onClosedCallback?.();
+    return;
+  }
+
+  const maxSpread = currentModeIndex === 0 ? 1.0 : 0.31;
+  const dur = 320;
+  const startTime = performance.now();
+
+  function animateClose(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    const currentOffset = fromOffsetY * (1 - easeOut);
+    renderExpandedInterpolated(card!, cardIdx, 1 - easeOut, mode, currentOffset);
+
+    const currentSpread = maxSpread * (1 - easeOut);
+    cardElements.forEach((otherCard, i) => {
+      if (i === cardIdx) return;
+      renderSingleCard(otherCard, i, total, currentPos, 1, mode, currentSpread);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(animateClose);
+    } else {
+      const form = card!.querySelector('.card-detail-form');
+      if (form) form.remove();
+      clearCardLayoutStyles(card);
+      expandedCardIndex = -1;
+      isDetailOpen = false;
+      isDetailEditing = false;
+      bottomSwipeZone.classList.remove('hidden');
+      renderAllCards(1);
+      isTransitioning = false;
+      onClosedCallback?.();
+    }
+  }
+
+  requestAnimationFrame(animateClose);
+}
+
+function requestCloseDetailWithGuard(fromOffsetY = 0): void {
+  if (!isDetailOpen || isTransitioning || isActionConfirmOpen) return;
+
+  if (activeDetailSession && activeDetailSession.hasChanges()) {
+    const session = activeDetailSession;
+    const card = cardElements[expandedCardIndex];
+    if (card) {
+      renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], 0);
+    }
+
+    openActionConfirmModal({
+      kicker: session.isNew ? '新規追加' : '編集内容の確認',
+      title: '保存しますか？',
+      sub: '入力中の内容がまだ保存されていません。',
+      cancelText: '保存しない',
+      okText: '保存する',
+      isDanger: false,
+      onOk: () => {
+        session.save();
+      },
+      onCancel: () => {
+        closeCardDetail(0);
+      },
+    });
+    return;
+  }
+
+  closeCardDetail(fromOffsetY);
+}
+
+// ============================================================================
+// ステップ 1：中央カード上引っ張り → 「！」着地（待機開始）
+// ============================================================================
+
+function dropAndLandAtBottom(heroIdx: number, isReceiveOnly: boolean): void {
+  isTransitioning = true;
+  isSendingStep1 = true;
+
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const snappedPos = Math.round(currentPos);
+  currentPos = snappedPos;
+
+  phoneFrame.classList.add('sending-step1');
+  phoneFrame.classList.toggle('is-receive-standby', isReceiveOnly);
+  bottomSwipeZone.classList.add('hidden');
+  bottomCircle.classList.add('pulling');
+
+  const heroCard = cardElements[heroIdx];
+  const startProgress = pullProgress;
+  const startLiftY = liftOffsetY;
+  const startOthersDeploy = Math.max(0, 1 - startProgress * 0.85);
+
+  const travelDistance = Math.abs(TARGET_LANDED_LIFT_Y - startLiftY);
+  const dropDur = Math.min(460, Math.max(320, 280 + travelDistance * 0.35));
+  const startTime = performance.now();
+  let playedLandTick = false;
+
+  function easeLand(t: number): number {
+    const c1 = 0.85;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  }
+
+  function animateDrop(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / dropDur);
+
+    const mergeT = Math.min(1, rawT * 2.2);
+    const currentP = startProgress + (1 - startProgress) * (1 - Math.pow(1 - mergeT, 2));
+
+    const eased = easeLand(rawT);
+    const currentLift = startLiftY + (TARGET_LANDED_LIFT_Y - startLiftY) * eased;
+
+    renderExclamationPose(heroCard, currentP, currentLift, mode);
+
+    const othersT = Math.min(1, rawT * 1.8);
+    const currentOthersDeploy = startOthersDeploy * (1 - othersT);
+    cardElements.forEach((card, i) => {
+      if (i === heroIdx) return;
+      renderSingleCard(card, i, total, snappedPos, currentOthersDeploy, mode);
+    });
+
+    if (!playedLandTick && rawT >= 0.78) {
+      playedLandTick = true;
+      playClickTick(1380);
+    }
+
+    if (rawT < 1) {
+      requestAnimationFrame(animateDrop);
+    } else {
+      pullProgress = 1;
+      liftOffsetY = TARGET_LANDED_LIFT_Y;
+      currentExcLiftY = TARGET_LANDED_LIFT_Y;
+      clearPullCircleInlineStyles();
+      bottomCircle.classList.remove('pulling');
+      bottomCircle.classList.add('attached');
+      exclamationHitZone.classList.add('active');
+      isTransitioning = false;
+      updateStageHint();
+    }
+  }
+
+  requestAnimationFrame(animateDrop);
+}
+
+function startBackendStandbyForCard(heroIdx: number): void {
+  const itemIdx = getItemIndexForSlot(currentModeIndex, heroIdx);
+  const item = getItemForSlot(currentModeIndex, heroIdx);
+  const accent = getItemAccentColor(currentModeIndex, Math.max(0, itemIdx)).bg;
+
+  if (!item || item.isAddCard) {
+    activeTransfer = {
+      kind: 'receiver',
+      title: '受信のみ',
+      itemIds: [],
+      isReceiveOnly: true,
+      accentColor: accent,
+    };
+    void boundHandlers?.onSelectRole('receiver');
+    return;
+  }
+
+  if (currentModeIndex === 0) {
+    activeTransfer = {
+      kind: 'account',
+      title: item.title,
+      itemIds: [item.id],
+      isReceiveOnly: false,
+      accentColor: accent,
+    };
+    void boundHandlers?.onSelectItems([item.id]);
+  } else {
+    const ids = item.accountIds ?? [];
+    activeTransfer = {
+      kind: 'package',
+      title: item.title,
+      itemIds: [],
+      templateIds: [item.id],
+      isReceiveOnly: ids.length === 0,
+      accentColor: accent,
+    };
+    void boundHandlers?.onSelectItems([], [item.id]);
+  }
+}
+
+function resetFromSendingStep1(notifyBackendCancel = false): void {
+  if (!isSendingStep1 || isTransitioning) return;
+  isTransitioning = true;
+  isLocalExitAnimating = true;
+  isSendingStep1 = false;
+
+  phoneFrame.classList.remove('sending-step1', 'is-receive-standby', 'is-connecting');
+  bottomSwipeZone.classList.remove('hidden');
+  exclamationHitZone.classList.remove('active');
+  updateStageHint();
+  playClickTick(920);
+
+  if (notifyBackendCancel) {
+    boundHandlers?.onCancel();
+  }
+
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const heroCard = cardElements[activeCenterIndex];
+
+  const startLiftY = currentExcLiftY;
+  if (heroCard) {
+    renderExclamationPose(heroCard, 1, startLiftY, mode);
+  }
+  bottomCircle.classList.remove('attached', 'open');
+  bottomCircle.classList.add('pulling');
+
+  const resetDur = 340;
+  const startTime = performance.now();
+
+  function animateReset(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / resetDur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    const currentLift = startLiftY * (1 - easeOut);
+    const currentP = 1 - easeOut;
+
+    if (heroCard) {
+      renderExclamationPose(heroCard, currentP, currentLift, mode);
+    }
+
+    cardElements.forEach((card, i) => {
+      if (i === activeCenterIndex) return;
+      renderSingleCard(card, i, total, currentPos, easeOut, mode);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(animateReset);
+    } else {
+      clearPullCircleInlineStyles();
+      bottomCircle.classList.remove('pulling');
+      resetHeroCardBorder(heroCard);
+      activeCenterIndex = -1;
+      pullProgress = 0;
+      liftOffsetY = 0;
+      currentExcLiftY = TARGET_LANDED_LIFT_Y;
+      activeTransfer = null;
+      matchedSession = null;
+      renderAllCards(1);
+      isTransitioning = false;
+      isLocalExitAnimating = false;
+    }
+  }
+
+  requestAnimationFrame(animateReset);
+}
+
+function springBackPulledCard(): void {
+  isTransitioning = true;
+  bottomCircle.classList.remove('pulling');
+  clearPullCircleInlineStyles();
+
+  const startProgress = pullProgress;
+  const startOthersDeploy = Math.max(0, 1 - startProgress * 0.85);
+  const heroCard = cardElements[activeCenterIndex];
+  const dur = 260;
+  const startTime = performance.now();
+
+  function step(now: number): void {
+    const t = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - t, 3);
+    pullProgress = startProgress * (1 - easeOut);
+    liftOffsetY = 0;
+    const othersDeploy = startOthersDeploy + (1 - startOthersDeploy) * easeOut;
+    renderAllCards(1, othersDeploy);
+
+    if (t < 1) {
+      requestAnimationFrame(step);
+    } else {
+      resetHeroCardBorder(heroCard);
+      pullProgress = 0;
+      liftOffsetY = 0;
+      activeCenterIndex = -1;
+      renderAllCards(1);
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(step);
+}
+
+// ============================================================================
+// ステップ 2：「！」→「i」180°回転 ＆ 上スワイプ発射
+// ============================================================================
+
+function renderRotatedIPose(
+  heroCard: HTMLDivElement | undefined,
+  angleDeg: number,
+  extraFlyY = 0,
+  mode: DialModeConfig = modes[currentModeIndex],
+): void {
+  const rad = (angleDeg * Math.PI) / 180;
+  const sin = Math.sin(rad);
+  const cos = Math.cos(rad);
+
+  const scaleY = 0.7;
+  const scaleX = mode.targetScaleX;
+
+  const pivotFromBottom = 174;
+  const rCircle = 105;
+  const rBar = 34;
+
+  const circleCenterX = -rCircle * sin;
+  const circleCenterY = pivotFromBottom - rCircle * cos + extraFlyY;
+  const circleBottom = circleCenterY - MERGED_CIRCLE_SIZE / 2;
+
+  const barCenterX = rBar * sin;
+  const barCenterY = pivotFromBottom + rBar * cos + extraFlyY;
+
+  const barBaseX = barCenterX - 98 * sin;
+  const barBaseY = barCenterY - 98 * cos;
+
+  const cardTranslateX = barBaseX;
+  const cardTranslateY = 76 - barBaseY;
+
+  if (heroCard) {
+    heroCard.style.zIndex = '20';
+    heroCard.style.opacity = '1';
+    heroCard.style.transformOrigin = '50% 100%';
+    heroCard.style.transform = `translate(${cardTranslateX.toFixed(1)}px, ${cardTranslateY.toFixed(1)}px) rotate(${angleDeg.toFixed(1)}deg) scale(${scaleX}, ${scaleY})`;
+  }
+  if (bottomCircle) {
+    bottomCircle.style.opacity = '1';
+    bottomCircle.style.width = `${MERGED_CIRCLE_SIZE}px`;
+    bottomCircle.style.height = `${MERGED_CIRCLE_SIZE}px`;
+    bottomCircle.style.bottom = `${circleBottom.toFixed(1)}px`;
+    bottomCircle.style.transform = `translateX(calc(-50% + ${circleCenterX.toFixed(1)}px))`;
+  }
+}
+
+function proceedToNextSendScene(): void {
+  if (isSendingStep2) return;
+  isTransitioning = true;
+  isSendingStep1 = false;
+
+  phoneFrame.classList.remove('sending-step1', 'is-receive-standby', 'is-connecting');
+  phoneFrame.classList.add('sending-step2');
+  exclamationHitZone.classList.remove('active');
+  swipeUpCue.classList.remove('show');
+
+  const mode = modes[currentModeIndex];
+  const heroCard = cardElements[activeCenterIndex];
+
+  clearPullCircleInlineStyles();
+  bottomCircle.classList.remove('attached', 'pulling');
+  bottomCircle.classList.add('is-dot-only');
+
+  renderRotatedIPose(heroCard, 0, 0, mode);
+
+  window.setTimeout(() => {
+    const rotateDur = 580;
+    const startTime = performance.now();
+
+    function animateRotateToI(now: number): void {
+      const rawT = Math.min(1, (now - startTime) / rotateDur);
+      const ease = rawT < 0.5 ? 4 * rawT * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      const angle = 180 * ease;
+
+      renderRotatedIPose(heroCard, angle, 0, mode);
+
+      if (rawT < 1) {
+        requestAnimationFrame(animateRotateToI);
       } else {
-        dep.set(1);
-        dnSp.set(1);
+        renderRotatedIPose(heroCard, 180, 0, mode);
+        playClickTick(1460);
+        isSendingStep2 = true;
         isTransitioning = false;
+        exclamationHitZone.classList.add('active', 'is-step2');
+        swipeUpCue.classList.add('show');
+        updateStageHint();
       }
     }
-    requestAnimationFrame(anim);
+
+    requestAnimationFrame(animateRotateToI);
+  }, 380);
+}
+
+function resolveActiveSendItemsForHistory(): ContactItem[] {
+  if (!activeTransfer || activeTransfer.isReceiveOnly) return [];
+  const byId = new Map(currentItems.map((it) => [it.id, it]));
+  const ids = new Set<string>(activeTransfer.itemIds);
+  if (activeTransfer.templateIds) {
+    for (const tplId of activeTransfer.templateIds) {
+      const tpl = currentTemplates.find((t) => t.id === tplId);
+      if (tpl) {
+        for (const id of tpl.itemIds) ids.add(id);
+      }
+    }
+  }
+  const result: ContactItem[] = [];
+  ids.forEach((id) => {
+    const found = byId.get(id);
+    if (found) result.push(found);
+  });
+  return result;
+}
+
+function finishSendToastAndReturnHome(toastLabel = '送信完了'): void {
+  clearSendCompleteTimers();
+  const t1 = window.setTimeout(() => {
+    sendCompleteToast.textContent = toastLabel;
+    sendCompleteToast.classList.add('show');
+
+    const t2 = window.setTimeout(() => {
+      sendCompleteToast.classList.remove('show');
+
+      const t3 = window.setTimeout(() => {
+        sendCompleteToast.textContent = '送信完了';
+        restoreHomeFromTransferVisuals(true);
+      }, 340);
+      sendCompleteTimers.push(t3);
+    }, 1050);
+    sendCompleteTimers.push(t2);
+  }, 240);
+  sendCompleteTimers.push(t1);
+}
+
+function launchIUpwardAndComplete(startUpY: number): void {
+  isTransitioning = true;
+  isSendingStep2 = false;
+  isFlyInProgress = true;
+  exclamationHitZone.classList.remove('active', 'is-step2');
+  swipeUpCue.classList.remove('show');
+  phoneFrame.classList.add('is-launching');
+  playClickTick(1520);
+
+  // 送信履歴を記録し、バックエンドへ確定送信を通知（デモ時は送信スキップ）
+  if (!isDemoPreviewMode) {
+    const itemsSent = resolveActiveSendItemsForHistory();
+    if (itemsSent.length > 0) {
+      recordSentHistory(activeTransfer?.title ?? itemsSent[0]!.label, itemsSent);
+      renderHistoryView();
+    }
+    void boundHandlers?.onConfirmSend?.();
   }
 
-  function retract(now: number): void {
-    const elapsed = now - startTime;
-    oldCards.forEach((card, i) => {
-      const lt = (elapsed - (oldDelays[i] ?? 0)) / retractDur;
-      const b0 = i === centre0 ? sd : 1;
-      const deployVal = lt <= 0 ? b0 : lt >= 1 ? 0 : b0 * (1 - lt * lt * lt);
-      renderSingleCard(card, i, oldTotal, oldPos, deployVal, oldMode);
-    });
-    if (elapsed < phase1End) {
-      requestAnimationFrame(retract);
+  const heroCard = cardElements[activeCenterIndex];
+  const mode = modes[currentModeIndex];
+  const launchDur = 420;
+  const startTime = performance.now();
+
+  function stepLaunch(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / launchDur);
+    const easeOut = 1 - Math.pow(1 - rawT, 2.4);
+    const flyY = startUpY + (780 - startUpY) * easeOut;
+    const fade = rawT < 0.55 ? 1 : Math.max(0, 1 - (rawT - 0.55) / 0.45);
+
+    renderRotatedIPose(heroCard, 180, flyY, mode);
+    if (heroCard) heroCard.style.opacity = String(fade);
+    bottomCircle.style.opacity = String(fade);
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepLaunch);
     } else {
-      oldCards.forEach((c) => c.remove());
-      currentModeIndex = nextModeIndex;
-      const nm = modes[currentModeIndex]!;
-      currentPos = clampPosForTotal(nm.savedPos, nm.items.length);
-      lastDetent = Math.round(currentPos);
-      buildWheelCards(currentModeIndex);
-      updSel(true);
-      renderAllCards(0);
-      setTimeout(expand, 90);
+      isFlyInProgress = false;
+      isTransitioning = false;
+
+      // すでに相手から受信済みデータが届いている場合は即座に受信演出へ接続
+      if (pendingIncomingLinks !== null) {
+        const queued = pendingIncomingLinks;
+        pendingIncomingLinks = null;
+        handleIncomingLinksPresentation(queued);
+        return;
+      }
+
+      // 片方向送信・デモ送信・または相手の応答待ち
+      if (isDemoPreviewMode) {
+        isDemoPreviewMode = false;
+        finishSendToastAndReturnHome('送信完了');
+      } else if (matchedSession?.role === 'sender') {
+        finishSendToastAndReturnHome('送信完了');
+      } else {
+        isWaitingPeer = true;
+        phoneFrame.classList.remove('sending-step2', 'is-launching');
+        phoneFrame.classList.add('is-waiting-peer');
+        updateStageHint();
+      }
     }
   }
 
-  requestAnimationFrame(retract);
+  requestAnimationFrame(stepLaunch);
 }
 
-/* ==========================================================================
-   Menu Sheet (Dome Pull-Up: Received History & α-test Settings)
-   ========================================================================== */
+function cancelFromSendingStep2(notifyBackendCancel = false): void {
+  isTransitioning = true;
+  isLocalExitAnimating = true;
+  isSendingStep2 = false;
+  exclamationHitZone.classList.remove('active', 'is-step2');
+  swipeUpCue.classList.remove('show');
+  phoneFrame.classList.remove('sending-step2', 'is-launching', 'is-waiting-peer');
+  bottomSwipeZone.classList.remove('hidden');
+  isWaitingPeer = false;
+  isDemoPreviewMode = false;
+  updateStageHint();
+  playClickTick(920);
 
-function drawMenu(): void {
-  const m = menuSp.x;
-  if (Math.abs(m) < 0.002) {
-    bottomCircleEl.style.width = '';
-    bottomCircleEl.style.height = '';
-    bottomCircleEl.style.bottom = '';
-    zoneEl.style.opacity = '';
-    zoneEl.style.pointerEvents = '';
-    menuScrimEl.style.background = 'transparent';
+  if (notifyBackendCancel) {
+    boundHandlers?.onCancel();
+  }
+
+  const heroCard = cardElements[activeCenterIndex];
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+
+  clearPullCircleInlineStyles();
+  bottomCircle.classList.remove('is-dot-only');
+  bottomCircle.classList.add('pulling');
+  if (heroCard) {
+    heroCard.style.transformOrigin = '50% 100%';
+  }
+
+  const dur = 340;
+  const startTime = performance.now();
+
+  function stepCancel(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 3);
+
+    renderExclamationPose(heroCard, 1 - easeOut, TARGET_LANDED_LIFT_Y * (1 - easeOut), mode);
+    cardElements.forEach((card, i) => {
+      if (i === activeCenterIndex) return;
+      renderSingleCard(card, i, total, currentPos, easeOut, mode);
+    });
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepCancel);
+    } else {
+      clearPullCircleInlineStyles();
+      bottomCircle.classList.remove('pulling');
+      resetHeroCardBorder(heroCard);
+      activeCenterIndex = -1;
+      pullProgress = 0;
+      liftOffsetY = 0;
+      currentExcLiftY = TARGET_LANDED_LIFT_Y;
+      activeTransfer = null;
+      matchedSession = null;
+      renderAllCards(1);
+      isTransitioning = false;
+      isLocalExitAnimating = false;
+    }
+  }
+
+  requestAnimationFrame(stepCancel);
+}
+
+function restoreHomeFromTransferVisuals(animateCardsIn: boolean): void {
+  clearSendCompleteTimers();
+  closePeerConfirmModal();
+  closeActionConfirmModal();
+  closeLinkConfirmModal();
+  closeReceivedLinksOverlayVisual();
+  closeErrorOverlayVisual();
+  resetIncomingExclamation(false);
+
+  const heroCard = cardElements[activeCenterIndex];
+  clearPullCircleInlineStyles();
+  bottomCircle.classList.remove('pulling', 'attached', 'is-dot-only', 'open');
+  resetHeroCardBorder(heroCard);
+
+  if (receiveEmptyExcEl) {
+    receiveEmptyExcEl.style.transition = '';
+    receiveEmptyExcEl.style.opacity = '0';
+    receiveEmptyExcEl.style.transform = 'translate(-50%, -620px)';
+  }
+
+  phoneFrame.classList.remove(
+    'sending-step1',
+    'sending-step2',
+    'is-receive-standby',
+    'is-connecting',
+    'is-launching',
+    'is-waiting-peer',
+    'is-empty-space',
+    'receiving-ready',
+    'menu-open',
+  );
+  exclamationHitZone.classList.remove('active', 'is-step2');
+  swipeUpCue.classList.remove('show');
+  bottomSwipeZone.classList.remove('hidden');
+  sendCompleteToast.classList.remove('show');
+  if (centerTitle) {
+    centerTitle.style.opacity = '';
+  }
+
+  isMenuOpen = false;
+  isSendingStep1 = false;
+  isSendingStep2 = false;
+  isLaunchingI = false;
+  isFlyInProgress = false;
+  isEmptySpaceMode = false;
+  isWaitingPeer = false;
+  isIncomingDropping = false;
+  isDemoPreviewMode = false;
+  activeCenterIndex = -1;
+  pullProgress = 0;
+  emptyPullProgress = 0;
+  liftOffsetY = 0;
+  currentExcLiftY = TARGET_LANDED_LIFT_Y;
+  activeTransfer = null;
+  matchedSession = null;
+  pendingIncomingLinks = null;
+  currentReceivedLinks = [];
+  updateStageHint();
+
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+
+  if (!animateCardsIn) {
+    renderAllCards(1);
+    updateCenterTitle(true);
+    isTransitioning = false;
+    return;
+  }
+
+  isTransitioning = true;
+  const returnDur = 340;
+  const returnStart = performance.now();
+
+  function stepReturnHome(rNow: number): void {
+    const rt = Math.min(1, (rNow - returnStart) / returnDur);
+    const rEase = 1 - Math.pow(1 - rt, 3);
+    cardElements.forEach((card, i) => {
+      renderSingleCard(card, i, total, currentPos, rEase, mode);
+    });
+    if (rt < 1) {
+      requestAnimationFrame(stepReturnHome);
+    } else {
+      renderAllCards(1);
+      updateCenterTitle(true);
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(stepReturnHome);
+}
+
+// ============================================================================
+// 下スワイプ遷移：何もない空間への収納（受信専用待機）
+// ============================================================================
+
+function renderHomeMochiRetract(progress: number): void {
+  const p = Math.max(0, Math.min(1, progress));
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+
+  cardElements.forEach((card, i) => {
+    const rel = wrapSlot(i + currentPos, total);
+    const delayNorm = Math.min(0.24, Math.abs(rel) * 0.075);
+    const localP = Math.max(0, Math.min(1, (p - delayNorm) / (1 - delayNorm)));
+
+    const c1 = 0.85;
+    const c3 = c1 + 1;
+    const easeInBack = c3 * localP * localP * localP - c1 * localP * localP;
+    const deploy = 1 - easeInBack;
+
+    renderSingleCard(card, i, total, currentPos, deploy, mode);
+  });
+
+  if (centerTitle) {
+    centerTitle.style.opacity = String(Math.max(0, 1 - p * 1.4));
+  }
+}
+
+function completePullDownToEmptySpace(): void {
+  isTransitioning = true;
+  const startP = emptyPullProgress;
+  const dur = 340;
+  const startTime = performance.now();
+
+  receiveEmptyExcEl.style.opacity = '0';
+  receiveEmptyExcEl.style.transform = 'translate(-50%, -620px)';
+
+  playClickTick(960);
+  phoneFrame.classList.add('is-empty-space');
+
+  // バックエンドの受信専用待機を開始
+  activeTransfer = {
+    kind: 'receiver',
+    title: '受信のみ',
+    itemIds: [],
+    isReceiveOnly: true,
+    accentColor: '#1d9bf0',
+  };
+  void boundHandlers?.onSelectRole('receiver');
+
+  function stepRetract(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const easeOut = 1 - Math.pow(1 - rawT, 2.2);
+    const curP = startP + (1 - startP) * easeOut;
+
+    renderHomeMochiRetract(curP);
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepRetract);
+    } else {
+      renderHomeMochiRetract(1);
+      emptyPullProgress = 1;
+
+      window.setTimeout(() => {
+        const dropDur = 460;
+        const dropStart = performance.now();
+
+        function stepDropExclamation(dNow: number): void {
+          const dt = Math.min(1, (dNow - dropStart) / dropDur);
+          const c1 = 1.15;
+          const c3 = c1 + 1;
+          const easeDrop = 1 + c3 * Math.pow(dt - 1, 3) + c1 * Math.pow(dt - 1, 2);
+
+          const currentY = -620 * (1 - easeDrop);
+          const opacity = Math.min(1, dt * 2.2);
+
+          receiveEmptyExcEl.style.opacity = String(opacity);
+          receiveEmptyExcEl.style.transform = `translate(-50%, ${currentY.toFixed(1)}px)`;
+
+          if (dt < 1) {
+            requestAnimationFrame(stepDropExclamation);
+          } else {
+            receiveEmptyExcEl.style.opacity = '1';
+            receiveEmptyExcEl.style.transform = 'translate(-50%, 0px)';
+            playClickTick(1360);
+            phoneFrame.classList.add('receiving-ready');
+            isEmptySpaceMode = true;
+            isTransitioning = false;
+            updateStageHint();
+          }
+        }
+
+        requestAnimationFrame(stepDropExclamation);
+      }, 280);
+    }
+  }
+
+  requestAnimationFrame(stepRetract);
+}
+
+function cancelPullDownToHome(): void {
+  isTransitioning = true;
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const dur = 320;
+  const startTime = performance.now();
+
+  const delays = cardElements.map((_, i) => {
+    const rel = wrapSlot(i + currentPos, total);
+    return Math.max(0, rel + 2) * 45;
+  });
+  const totalDur = (delays.length > 0 ? Math.max(...delays) : 0) + dur;
+
+  function stepBack(now: number): void {
+    const elapsed = now - startTime;
+    const globalT = Math.min(1, elapsed / totalDur);
+    const easeOut = 1 - Math.pow(1 - globalT, 3);
+
+    cardElements.forEach((card, i) => {
+      const localT = (elapsed - delays[i]!) / dur;
+      if (localT <= 0) {
+        renderSingleCard(card, i, total, currentPos, 0, mode);
+      } else if (localT >= 1) {
+        renderSingleCard(card, i, total, currentPos, 1, mode);
+      } else {
+        const c1 = 1.25;
+        const c3 = c1 + 1;
+        const easeOutBack = 1 + c3 * Math.pow(localT - 1, 3) + c1 * Math.pow(localT - 1, 2);
+        renderSingleCard(card, i, total, currentPos, easeOutBack, mode);
+      }
+    });
+
+    if (centerTitle) {
+      centerTitle.style.opacity = String(easeOut);
+    }
+
+    if (elapsed < totalDur) {
+      requestAnimationFrame(stepBack);
+    } else {
+      emptyPullProgress = 0;
+      if (centerTitle) centerTitle.style.opacity = '';
+      bottomSwipeZone.classList.remove('hidden');
+      renderAllCards(1);
+      isTransitioning = false;
+    }
+  }
+
+  requestAnimationFrame(stepBack);
+}
+
+function returnFromEmptySpaceToHome(notifyBackendCancel = false): void {
+  isTransitioning = true;
+  isLocalExitAnimating = true;
+  isEmptySpaceMode = false;
+  isWaitingPeer = false;
+  phoneFrame.classList.remove('receiving-ready', 'is-connecting', 'is-waiting-peer');
+  updateStageHint();
+  resetIncomingExclamation(true);
+  playClickTick(1080);
+
+  if (notifyBackendCancel) {
+    boundHandlers?.onCancel();
+  }
+
+  const mode = modes[currentModeIndex];
+  const total = cardElements.length;
+  const flyUpDur = 240;
+  const flyStart = performance.now();
+
+  function stepFlyUp(now: number): void {
+    const rawT = Math.min(1, (now - flyStart) / flyUpDur);
+    const easeIn = rawT * rawT;
+    const currentY = -620 * easeIn;
+
+    receiveEmptyExcEl.style.opacity = String(Math.max(0, 1 - rawT * 1.4));
+    receiveEmptyExcEl.style.transform = `translate(-50%, ${currentY.toFixed(1)}px)`;
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepFlyUp);
+    } else {
+      receiveEmptyExcEl.style.opacity = '0';
+      receiveEmptyExcEl.style.transform = 'translate(-50%, -620px)';
+      phoneFrame.classList.remove('is-empty-space');
+
+      const expandDur = 340;
+      const delays = cardElements.map((_, i) => {
+        const rel = wrapSlot(i + currentPos, total);
+        return Math.max(0, rel + 2) * 55;
+      });
+      const totalDur = (delays.length > 0 ? Math.max(...delays) : 0) + expandDur;
+      const startTime = performance.now();
+
+      function stepMochiReturn(eNow: number): void {
+        const elapsed = eNow - startTime;
+        const globalT = Math.min(1, elapsed / totalDur);
+        const easeOut = 1 - Math.pow(1 - globalT, 3);
+
+        cardElements.forEach((card, i) => {
+          const localT = (elapsed - delays[i]!) / expandDur;
+          if (localT <= 0) {
+            renderSingleCard(card, i, total, currentPos, 0, mode);
+          } else if (localT >= 1) {
+            renderSingleCard(card, i, total, currentPos, 1, mode);
+          } else {
+            const c1 = 1.25;
+            const c3 = c1 + 1;
+            const easeOutBack = 1 + c3 * Math.pow(localT - 1, 3) + c1 * Math.pow(localT - 1, 2);
+            renderSingleCard(card, i, total, currentPos, easeOutBack, mode);
+          }
+        });
+
+        if (centerTitle) {
+          centerTitle.style.opacity = String(easeOut);
+        }
+
+        if (elapsed < totalDur) {
+          requestAnimationFrame(stepMochiReturn);
+        } else {
+          emptyPullProgress = 0;
+          if (centerTitle) centerTitle.style.opacity = '';
+          bottomSwipeZone.classList.remove('hidden');
+          activeTransfer = null;
+          matchedSession = null;
+          renderAllCards(1);
+          isTransitioning = false;
+          isLocalExitAnimating = false;
+        }
+      }
+
+      requestAnimationFrame(stepMochiReturn);
+    }
+  }
+
+  requestAnimationFrame(stepFlyUp);
+}
+
+// ============================================================================
+// 受信演出：上から色付き「！」が降下 → 色が抜けて液体で空間を満たす → リンク一覧表示
+// ============================================================================
+
+function syncDrainSvgToColoredExclamation(color = '#1d9bf0'): {
+  w: number;
+  h: number;
+  topY: number;
+  bottomY: number;
+} {
+  const frameRect = phoneFrame.getBoundingClientRect();
+  const fw = Math.max(1, Math.round(frameRect.width));
+  const fh = Math.max(1, Math.round(frameRect.height));
+
+  receiveDrainSvg.setAttribute('viewBox', `0 0 ${fw} ${fh}`);
+  drainLiquidRect.setAttribute('width', String(fw));
+  drainLiquidRect.setAttribute('height', String(fh));
+  drainLiquidRect.setAttribute('fill', color);
+
+  const barEl = receiveColoredExcEl.querySelector<HTMLDivElement>('.receive-colored-bar');
+  const dotEl = receiveColoredExcEl.querySelector<HTMLDivElement>('.receive-colored-dot');
+  if (!barEl || !dotEl) {
+    return { w: fw, h: fh, topY: fh - 310, bottomY: fh - 44 };
+  }
+
+  const barRect = barEl.getBoundingClientRect();
+  const dotRect = dotEl.getBoundingClientRect();
+
+  const bx = barRect.left - frameRect.left;
+  const by = barRect.top - frameRect.top;
+  const bw = barRect.width;
+  const bh = barRect.height;
+
+  const dcx = dotRect.left - frameRect.left + dotRect.width / 2;
+  const dcy = dotRect.top - frameRect.top + dotRect.height / 2;
+  const dr = dotRect.width / 2;
+
+  (['drain-colored-bar-base', 'drain-mask-bar-hole'] as const).forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.setAttribute('x', bx.toFixed(1));
+      el.setAttribute('y', by.toFixed(1));
+      el.setAttribute('width', bw.toFixed(1));
+      el.setAttribute('height', bh.toFixed(1));
+      if (id === 'drain-colored-bar-base') el.setAttribute('fill', color);
+    }
+  });
+
+  (['drain-colored-dot-base', 'drain-mask-dot-hole'] as const).forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.setAttribute('cx', dcx.toFixed(1));
+      el.setAttribute('cy', dcy.toFixed(1));
+      el.setAttribute('r', dr.toFixed(1));
+      if (id === 'drain-colored-dot-base') el.setAttribute('fill', color);
+    }
+  });
+
+  return { w: fw, h: fh, topY: by, bottomY: dcy + dr };
+}
+
+function playExclamationDrainIntoSpace(color: string, onComplete?: () => void): void {
+  isTransitioning = true;
+
+  const m = syncDrainSvgToColoredExclamation(color);
+  receiveDrainStage.classList.add('active');
+  receiveColoredExcEl.style.opacity = '0';
+
+  const bottomLimit = m.h + 40;
+  drainOuterWavePath.setAttribute(
+    'd',
+    `M 0 ${bottomLimit} L ${m.w} ${bottomLimit} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`,
+  );
+  drainRemainingExcPath.setAttribute(
+    'd',
+    `M 0 ${(m.topY - 10).toFixed(1)} L ${m.w} ${(m.topY - 10).toFixed(1)} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`,
+  );
+
+  const dur = 1900;
+  const startTime = performance.now();
+
+  function stepDrain(now: number): void {
+    const rawT = Math.min(1, (now - startTime) / dur);
+    const ease = rawT < 0.5 ? 2 * rawT * rawT : 1 - Math.pow(-2 * rawT + 2, 2) / 2;
+
+    const drainProgress = Math.min(1, ease * 1.45);
+    const drainY = m.topY + (m.bottomY + 15 - m.topY) * drainProgress;
+    const innerAmp = 4.5 * Math.sin(drainProgress * Math.PI);
+    const innerWobble = Math.sin(rawT * 6.5) * innerAmp;
+    const midX = m.w / 2;
+    const remD = `M 0 ${(drainY + innerWobble).toFixed(1)} Q ${midX.toFixed(1)} ${(drainY - innerWobble).toFixed(1)}, ${m.w} ${(drainY + innerWobble).toFixed(1)} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`;
+    drainRemainingExcPath.setAttribute('d', remD);
+
+    const outerY = m.h + 25 - (m.h + 75) * ease;
+    const waveEnv = Math.sin(rawT * Math.PI);
+    const amp = 48 * waveEnv;
+    const phase = rawT * 4.6;
+
+    const y0 = outerY + Math.sin(phase) * amp;
+    const y1 = outerY + Math.sin(phase + 1.85) * amp * 1.18;
+    const y2 = outerY + Math.sin(phase + 3.65) * amp * 1.18;
+    const y3 = outerY + Math.sin(phase + 5.4) * amp;
+
+    const x1 = m.w * 0.33;
+    const x2 = m.w * 0.66;
+    const outerD = `M 0 ${y0.toFixed(1)} C ${x1.toFixed(1)} ${y1.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}, ${m.w} ${y3.toFixed(1)} L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`;
+    drainOuterWavePath.setAttribute('d', outerD);
+
+    if (rawT < 1) {
+      requestAnimationFrame(stepDrain);
+    } else {
+      drainOuterWavePath.setAttribute(
+        'd',
+        `M 0 -50 L ${m.w} -50 L ${m.w} ${bottomLimit} L 0 ${bottomLimit} Z`,
+      );
+      playClickTick(1580);
+      isTransitioning = false;
+      onComplete?.();
+    }
+  }
+
+  requestAnimationFrame(stepDrain);
+}
+
+function playIncomingExclamationDrop(options: {
+  color?: string;
+  delay?: number;
+  duration?: number;
+  onComplete?: () => void;
+}): void {
+  if (isIncomingDropping) return;
+  isIncomingDropping = true;
+  isTransitioning = true;
+
+  const { color = '#1d9bf0', delay = 220, duration = 660, onComplete } = options;
+
+  receiveColoredExcEl.style.transition = '';
+  receiveColoredExcEl.style.bottom = '42px';
+  receiveColoredExcEl.style.height = '270px';
+  receiveColoredExcEl.style.width = '68px';
+  receiveColoredExcEl.style.gap = '22.5px';
+  receiveColoredExcEl.style.setProperty('--rec-piece-color', color);
+  receiveColoredExcEl.style.transform = 'translate(-50%, -620px)';
+  receiveColoredExcEl.style.opacity = '0';
+
+  window.setTimeout(() => {
+    const startTime = performance.now();
+    let playedLandTick = false;
+
+    function easeLand(t: number): number {
+      const c1 = 0.85;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    }
+
+    function animateDrop(now: number): void {
+      const rawT = Math.min(1, (now - startTime) / duration);
+      const eased = easeLand(rawT);
+      const currentY = -620 * (1 - eased);
+      const currentOpacity = Math.min(1, rawT * 2.6);
+
+      receiveColoredExcEl.style.transform = `translate(-50%, ${currentY.toFixed(1)}px)`;
+      receiveColoredExcEl.style.opacity = currentOpacity.toFixed(2);
+
+      if (!playedLandTick && rawT >= 0.78) {
+        playedLandTick = true;
+        playClickTick(1380);
+      }
+
+      if (rawT < 1) {
+        requestAnimationFrame(animateDrop);
+      } else {
+        receiveColoredExcEl.style.transform = 'translate(-50%, 0px)';
+        receiveColoredExcEl.style.opacity = '1';
+        isIncomingDropping = false;
+        isTransitioning = false;
+
+        window.setTimeout(() => {
+          playExclamationDrainIntoSpace(color, onComplete);
+        }, 260);
+      }
+    }
+
+    requestAnimationFrame(animateDrop);
+  }, delay);
+}
+
+function resetIncomingExclamation(animate = true): void {
+  isIncomingDropping = false;
+  if (receiveDrainStage) {
+    receiveDrainStage.style.transition = animate ? 'opacity 0.28s ease' : '';
+    receiveDrainStage.style.opacity = '0';
+    window.setTimeout(
+      () => {
+        receiveDrainStage.classList.remove('active');
+        receiveDrainStage.style.transition = '';
+        receiveDrainStage.style.opacity = '';
+      },
+      animate ? 300 : 0,
+    );
+  }
+  if (!receiveColoredExcEl) return;
+  if (animate) {
+    receiveColoredExcEl.style.transition = 'opacity 0.22s ease, transform 0.32s ease';
+    receiveColoredExcEl.style.opacity = '0';
+    receiveColoredExcEl.style.transform = 'translate(-50%, 60px)';
+    window.setTimeout(() => {
+      receiveColoredExcEl.style.transition = '';
+      receiveColoredExcEl.style.transform = 'translate(-50%, -620px)';
+    }, 340);
   } else {
-    const w = 300 + 1060 * m;
-    bottomCircleEl.style.width = `${w.toFixed(1)}px`;
-    bottomCircleEl.style.height = `${w.toFixed(1)}px`;
-    bottomCircleEl.style.bottom = `${(-245 - 411 * m).toFixed(1)}px`;
-    zoneEl.style.opacity = clamp(1 - m * 3.2, 0, 1).toFixed(3);
-    zoneEl.style.pointerEvents = m > 0.05 ? 'none' : '';
-    menuScrimEl.style.background = `rgba(0, 0, 0, ${(clamp(m, 0, 1) * 0.24).toFixed(3)})`;
-  }
-  menuSheetEl.style.opacity = clamp((m - 0.42) * 2.1, 0, 1).toFixed(3);
-}
-
-function setMenu(open: boolean, v?: number, fetchHistory = true): void {
-  menuOpen = open;
-  if (open) {
-    setMenuView('history');
-  }
-  menuSheetEl.classList.toggle('on', open);
-  menuScrimEl.style.pointerEvents = open ? 'auto' : 'none';
-  infoVis.go(open ? 0 : 1);
-  menuSp.go(open ? 1 : 0, v);
-  if (open && fetchHistory && boundHandlers) {
-    boundHandlers.onOpenHistory();
+    receiveColoredExcEl.style.transition = '';
+    receiveColoredExcEl.style.opacity = '0';
+    receiveColoredExcEl.style.transform = 'translate(-50%, -620px)';
   }
 }
 
-function createHistoryRecordElement(rec: ReceivedRecord): HTMLElement | null {
-  if (!rec.links || rec.links.length === 0) {
-    return null;
+// ============================================================================
+// モーダル / オーバーレイ制御（相手確認・受信リンク・外部リンク確認・エラー・オンボーディング）
+// ============================================================================
+
+function updateStageHint(): void {
+  if (!stageHintText) return;
+  let text = '';
+  if (isSendingStep1 && !isPeerConfirmOpen && !isErrorOverlayOpen) {
+    text = '下にスワイプで戻る';
+  } else if (isSendingStep2 && !isLaunchingI) {
+    text = '下にスワイプでキャンセル';
+  } else if (isEmptySpaceMode && !isWaitingPeer && !isPeerConfirmOpen && !isIncomingDropping && !isReceivedOverlayOpen) {
+    text = '上にスワイプで戻る';
+  }
+  stageHintText.textContent = text;
+  stageHintText.classList.toggle('show', text.length > 0);
+}
+
+function openPeerConfirmModal(session: Session): void {
+  isPeerConfirmOpen = true;
+  phoneFrame.classList.remove('is-connecting');
+  updateStageHint();
+  playClickTick(1340);
+
+  const isReceiveOnly = (activeTransfer?.isReceiveOnly ?? false) || session.role === 'receiver';
+  const badge = deriveVerificationBadge(session.sessionId);
+
+  peerConfirmKicker.textContent = isReceiveOnly ? '受信元の確認' : '送信先の確認';
+  peerConfirmAvatar.textContent = badge.emoji;
+  peerConfirmCode.textContent = badge.code;
+
+  if (isReceiveOnly) {
+    peerConfirmSub.textContent = 'この相手からリンクを受信しますか？';
+  } else {
+    const title = activeTransfer?.title || '連絡先';
+    peerConfirmSub.textContent = `「${title}」をこの相手に送信しますか？`;
   }
 
-  // 単一リンク受信
-  if (rec.links.length === 1) {
-    const link = rec.links[0]!;
-    const row = document.createElement('div');
-    row.className = 'mn-row';
+  peerConfirmList.innerHTML = '';
+  if (isReceiveOnly) {
+    peerConfirmList.innerHTML = `
+      <div class="peer-confirm-preview-empty">自分の連絡先は送信せず、相手のリンクのみ受け取ります</div>
+    `;
+  } else {
+    const previewItems = resolveActiveSendItemsForHistory();
+    if (previewItems.length === 0) {
+      peerConfirmList.innerHTML = `<div class="peer-confirm-preview-empty">選択中のリンクを送信します</div>`;
+    } else {
+      previewItems.forEach((it, idx) => {
+        const row = document.createElement('div');
+        row.className = 'peer-confirm-preview-item';
+        const swatch = detectColorForUrl(it.value, idx).bg;
+        row.innerHTML = `
+          <span class="peer-confirm-preview-dot" style="background:${swatch};"></span>
+          <span class="peer-confirm-preview-texts">
+            <span class="peer-confirm-preview-label">${escapeHtml(it.label)}</span>
+            <span class="peer-confirm-preview-url">${escapeHtml(it.value)}</span>
+          </span>
+        `;
+        peerConfirmList.appendChild(row);
+      });
+    }
+  }
 
-    const meta = document.createElement('div');
-    meta.className = 'mn-row-meta';
-    const mainText = document.createElement('div');
-    mainText.textContent = link.label;
-    const subText = document.createElement('div');
-    subText.className = 'mn-row-sub';
-    subText.textContent = `${link.domain} · ${formatDate(rec.receivedAt)}`;
-    meta.append(mainText, subText);
+  peerConfirmModal.classList.add('open');
+  peerConfirmModal.setAttribute('aria-hidden', 'false');
+}
 
-    const ch = document.createElement('span');
-    ch.className = 'ch';
-    ch.textContent = '›';
+function closePeerConfirmModal(): void {
+  isPeerConfirmOpen = false;
+  if (peerConfirmModal) {
+    peerConfirmModal.classList.remove('open');
+    peerConfirmModal.setAttribute('aria-hidden', 'true');
+  }
+  updateStageHint();
+}
 
-    row.append(meta, ch);
+function openLinkConfirmModal(link: SafeLink): void {
+  pendingLinkToOpen = link;
+  isLinkConfirmOpen = true;
+  linkConfirmLabelEl.textContent = link.label;
+  linkConfirmDomainEl.textContent = link.domain;
+  linkConfirmUrlEl.textContent = link.value;
+  linkConfirmOverlay.classList.add('open');
+  linkConfirmOverlay.setAttribute('aria-hidden', 'false');
+  playClickTick(1120);
+}
+
+function closeLinkConfirmModal(): void {
+  isLinkConfirmOpen = false;
+  pendingLinkToOpen = null;
+  if (linkConfirmOverlay) {
+    linkConfirmOverlay.classList.remove('open');
+    linkConfirmOverlay.setAttribute('aria-hidden', 'true');
+  }
+}
+
+function openReceivedLinksOverlay(links: SafeLink[]): void {
+  isReceivedOverlayOpen = true;
+  isWaitingPeer = false;
+  currentReceivedLinks = links.map((l) => ({ ...l }));
+  receivedLinksCountEl.textContent = `${links.length}件`;
+  receivedLinksListEl.innerHTML = '';
+  receivedLinksCopyAllBtn.classList.toggle('hidden', links.length < 2);
+
+  links.forEach((link, idx) => {
+    const rowWrap = document.createElement('div');
+    rowWrap.className = 'received-link-row-wrap';
+
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'received-link-row';
+
+    const color =
+      detectServiceEntryFromUrl(link.value)?.color ??
+      (typeof link.hue === 'number'
+        ? hslToHex(link.hue, 72, 50)
+        : CARD_COLOR_PALETTE[idx % CARD_COLOR_PALETTE.length]!.bg);
+
+    row.innerHTML = `
+      <span class="received-link-swatch" style="background:${color};border-color:${color};"></span>
+      <span class="received-link-info">
+        <span class="received-link-label">${escapeHtml(link.label)}</span>
+        <span class="received-link-domain">${escapeHtml(link.domain)}</span>
+      </span>
+      <span class="received-link-open" aria-hidden="true">↗</span>
+    `;
+
     row.addEventListener('click', (e) => {
       e.stopPropagation();
-      boundHandlers?.onOpenLink(link);
+      openLinkConfirmModal(link);
     });
-    return row;
-  }
 
-  // プリセット（複数リンクまとまり）受信
-  const wrapper = document.createElement('div');
-  wrapper.className = `mn-preset${expandedHistoryIds.has(rec.id) ? ' expanded' : ''}`;
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'received-link-copy-btn';
+    copyBtn.setAttribute('aria-label', `${link.label}のURLをコピー`);
+    copyBtn.title = 'URLをコピー';
+    copyBtn.innerHTML = `
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none">
+        <rect x="9" y="9" width="11" height="11" rx="1.5" stroke="currentColor" stroke-width="1.4"/>
+        <path d="M5 15H4.5C3.67 15 3 14.33 3 13.5V4.5C3 3.67 3.67 3 4.5 3H13.5C14.33 3 15 3.67 15 4.5V5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+      </svg>
+    `;
+    copyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playClickTick(1140);
+      copyTextToClipboard(link.value, `${link.label}をコピーしました`);
+    });
 
-  const head = document.createElement('div');
-  head.className = 'mn-preset-head';
-
-  const badge = document.createElement('span');
-  badge.className = 'mn-preset-badge';
-  badge.textContent = String(rec.links.length);
-
-  const meta = document.createElement('div');
-  meta.className = 'mn-row-meta';
-  const mainText = document.createElement('div');
-  mainText.textContent = `プリセット（${rec.links.length}件のリンク）`;
-  const subText = document.createElement('div');
-  subText.className = 'mn-row-sub';
-  const previewLabels = rec.links.map((l) => l.label).join('・');
-  subText.textContent = `${previewLabels} · ${formatDate(rec.receivedAt)}`;
-  meta.append(mainText, subText);
-
-  const ch = document.createElement('span');
-  ch.className = 'ch';
-  ch.textContent = '›';
-
-  head.append(badge, meta, ch);
-  head.addEventListener('click', (e) => {
-    e.stopPropagation();
-    const isNowExpanded = !wrapper.classList.contains('expanded');
-    wrapper.classList.toggle('expanded', isNowExpanded);
-    if (isNowExpanded) {
-      expandedHistoryIds.add(rec.id);
-    } else {
-      expandedHistoryIds.delete(rec.id);
-    }
-    playClickTick(isNowExpanded ? 1120 : 860);
+    rowWrap.append(row, copyBtn);
+    receivedLinksListEl.appendChild(rowWrap);
   });
 
-  const body = document.createElement('div');
-  body.className = 'mn-preset-body';
-
-  rec.links.forEach((link, idx) => {
-    const subRow = document.createElement('div');
-    subRow.className = 'mn-sub-row';
-
-    const dot = document.createElement('span');
-    dot.className = 'mn-sub-dot';
-    const subBrand = resolveBrandColor({ domain: link.domain, value: link.value, label: link.label });
-    const subHue = resolveHueForSafeLink(link, idx);
-    dot.style.setProperty('--rh', String(subHue));
-    if (subBrand && themeTone === 'color') {
-      dot.style.setProperty('--dot-bg', brandCardBgCss(subBrand));
-    }
-
-    const subMeta = document.createElement('div');
-    subMeta.className = 'mn-row-meta';
-    const subTitle = document.createElement('div');
-    subTitle.textContent = link.label;
-    const subUrl = document.createElement('div');
-    subUrl.className = 'mn-row-sub';
-    subUrl.textContent = `${link.domain} · ${link.value}`;
-    subMeta.append(subTitle, subUrl);
-
-    const openTag = document.createElement('span');
-    openTag.className = 'mn-sub-open';
-    openTag.textContent = '開く ›';
-
-    subRow.append(dot, subMeta, openTag);
-    subRow.addEventListener('click', (e) => {
-      e.stopPropagation();
-      boundHandlers?.onOpenLink(link);
-    });
-    body.appendChild(subRow);
-  });
-
-  wrapper.append(head, body);
-  return wrapper;
+  receivedLinksOverlay.classList.add('open');
+  receivedLinksOverlay.setAttribute('aria-hidden', 'false');
+  updateStageHint();
 }
 
-function renderHistoryModalList(): void {
-  if (!mounted) {
-    return;
-  }
-  const allRecords = currentHistory.slice(0, 50);
-  const query = historySearchInput.value.trim().toLowerCase();
-  const filtered = query
-    ? allRecords.filter((rec) => {
-        const isPresetMatch = rec.links.length > 1 && 'プリセット'.includes(query);
-        const dateMatch = formatDate(rec.receivedAt).toLowerCase().includes(query);
-        const linkMatch = rec.links.some(
-          (l) =>
-            l.label.toLowerCase().includes(query) ||
-            l.domain.toLowerCase().includes(query) ||
-            l.value.toLowerCase().includes(query),
-        );
-        return isPresetMatch || dateMatch || linkMatch;
-      })
-    : allRecords;
-
-  historyModalTitleEl.textContent = `受信履歴（全${allRecords.length}件）`;
-  historyModalMetaEl.textContent = query
-    ? `「${historySearchInput.value.trim()}」の検索結果：${filtered.length}件`
-    : `最新 ${allRecords.length} / 50 件を表示中`;
-
-  historyModalListEl.innerHTML = '';
-  const listBox = document.createElement('div');
-  listBox.className = 'mn-list';
-
-  if (filtered.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'mn-empty';
-    empty.textContent = query
-      ? '条件に一致する受信履歴が見つかりませんでした。'
-      : 'まだ受信履歴はありません。';
-    listBox.appendChild(empty);
-  } else {
-    for (const rec of filtered) {
-      const el = createHistoryRecordElement(rec);
-      if (el) {
-        listBox.appendChild(el);
-      }
-    }
-  }
-  historyModalListEl.appendChild(listBox);
-}
-
-function openHistoryModal(): void {
-  if (!mounted) {
-    return;
-  }
-  historyModalOpen = true;
-  historySearchInput.value = '';
-  renderHistoryModalList();
-  historyModalEl.classList.add('on');
-  historyModalListEl.scrollTop = 0;
-}
-
-function closeHistoryModal(): void {
-  if (!mounted) {
-    return;
-  }
-  historyModalOpen = false;
-  historyModalEl.classList.remove('on');
-}
-
-function renderHistoryMenu(): void {
-  if (!mounted) {
-    return;
-  }
-  menuScrollEl.innerHTML = '';
-
-  const secHead = document.createElement('div');
-  secHead.className = 'mn-sec-head';
-
-  const secTitle = document.createElement('div');
-  secTitle.className = 'mn-sec-title';
-  secTitle.textContent = `受信履歴（${currentHistory.length} / 50 件）`;
-  secHead.appendChild(secTitle);
-
-  if (currentHistory.length > 0) {
-    const searchBtn = document.createElement('button');
-    searchBtn.type = 'button';
-    searchBtn.className = 'mn-search-trigger';
-    searchBtn.textContent = '検索';
-    searchBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      playClickTick(1080);
-      openHistoryModal();
-    });
-    secHead.appendChild(searchBtn);
-  }
-  menuScrollEl.appendChild(secHead);
-
-  const listBox = document.createElement('div');
-  listBox.className = 'mn-list';
-
-  if (currentHistory.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'mn-empty';
-    empty.textContent =
-      'まだ受信履歴はありません。受け取ったリンクは最大50件まで端末内に自動保存されます。';
-    listBox.appendChild(empty);
-  } else {
-    const records = currentHistory.slice(0, 50);
-    for (const rec of records) {
-      const el = createHistoryRecordElement(rec);
-      if (el) {
-        listBox.appendChild(el);
-      }
-    }
-  }
-  menuScrollEl.appendChild(listBox);
-
-  updateSettingsInfo();
-
-  if (historyModalOpen) {
-    renderHistoryModalList();
+function closeReceivedLinksOverlayVisual(): void {
+  isReceivedOverlayOpen = false;
+  if (receivedLinksOverlay) {
+    receivedLinksOverlay.classList.remove('open');
+    receivedLinksOverlay.setAttribute('aria-hidden', 'true');
   }
 }
 
-/* ==========================================================================
-   First-Launch SNS Onboarding Overlay
-   ========================================================================== */
+function openErrorOverlay(message: string, errorCode?: ErrorCode): void {
+  isErrorOverlayOpen = true;
+  lastErrorCode = errorCode ?? null;
+  phoneFrame.classList.remove('is-connecting');
+  closePeerConfirmModal();
+  errorOverlayMsg.textContent = message;
+
+  const canRetryInStandby =
+    errorCode === 'MATCH_TIMEOUT' && (isSendingStep1 || isEmptySpaceMode) && !isWaitingPeer;
+  errorOverlayRetryBtn.classList.toggle('hidden', !canRetryInStandby);
+  errorOverlayHomeBtn.textContent = canRetryInStandby ? 'ホームへ戻る' : '戻る';
+
+  errorOverlay.classList.add('open');
+  errorOverlay.setAttribute('aria-hidden', 'false');
+  updateStageHint();
+  playClickTick(720);
+}
+
+function closeErrorOverlayVisual(): void {
+  isErrorOverlayOpen = false;
+  lastErrorCode = null;
+  if (errorOverlay) {
+    errorOverlay.classList.remove('open');
+    errorOverlay.setAttribute('aria-hidden', 'true');
+  }
+  updateStageHint();
+}
 
 function renderOnboardingChoices(): void {
-  if (!mounted) {
-    return;
-  }
-  onboardGridEl.innerHTML = '';
-  const isMono = themeTone === 'mono';
-  ONBOARDING_SNS_PRESETS.forEach((preset, presetIdx) => {
+  if (!onboardingGridEl) return;
+  onboardingGridEl.innerHTML = '';
+
+  ONBOARDING_SNS_PRESETS.forEach((preset) => {
     const selOrder = onboardSelectedKeys.indexOf(preset.key);
     const isSelected = selOrder >= 0;
-    const brand = resolveBrandColor({
-      key: preset.key,
-      service: preset.service,
-      value: preset.defaultUrl,
-      label: preset.itemLabel,
-    });
-    const fallbackHue = hueForOrderIndex(selOrder >= 0 ? selOrder : presetIdx);
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `onb-chip${isSelected ? ' selected' : ''}`;
     btn.setAttribute('aria-pressed', String(isSelected));
-    btn.style.setProperty('--ch', String(brand ? brand.hue : fallbackHue));
-    if (!isMono && brand) {
-      btn.style.setProperty('--brand-dot', brandCardBgCss(brand));
-      btn.style.setProperty('--brand-acc', brandPrimaryCss(brand));
-      btn.style.setProperty('--brand-badge-bg', brandCardBgCss(brand));
-      btn.style.setProperty('--brand-fg', brandFgCss(brand));
-    } else if (!isMono) {
-      btn.style.setProperty('--brand-dot', themedAccentCss(fallbackHue, 70));
-    }
+    btn.style.setProperty('--chip-color', preset.color);
+    btn.style.setProperty('--chip-fg', getAutoContrastColor(preset.color));
 
-    const head = document.createElement('div');
-    head.className = 'onb-chip-head';
-    const nameEl = document.createElement('span');
-    nameEl.className = 'onb-chip-name';
-    const brandDot = document.createElement('span');
-    brandDot.className = 'onb-brand-dot';
-    brandDot.setAttribute('aria-hidden', 'true');
-    const nameText = document.createElement('span');
-    nameText.textContent = preset.displayName;
-    nameEl.append(brandDot, nameText);
+    btn.innerHTML = `
+      <span class="onb-chip-top">
+        <span class="onb-chip-dot" style="background:${preset.color};"></span>
+        <span class="onb-chip-name">${escapeHtml(preset.displayName)}</span>
+        <span class="onb-chip-order">${isSelected ? String(selOrder + 1) : ''}</span>
+      </span>
+      <span class="onb-chip-sub">${escapeHtml(preset.subLabel)}</span>
+    `;
 
-    const badge = document.createElement('span');
-    badge.className = 'onb-chip-badge';
-    badge.textContent = isSelected ? String(selOrder + 1) : '';
-    head.append(nameEl, badge);
-
-    const sub = document.createElement('div');
-    sub.className = 'onb-chip-sub';
-    sub.textContent = preset.subLabel;
-
-    btn.append(head, sub);
-    btn.addEventListener('click', () => {
-      onboardErrEl.textContent = '';
-      onboardErrEl.classList.remove('on');
-      const existingIdx = onboardSelectedKeys.indexOf(preset.key);
-      if (existingIdx >= 0) {
-        onboardSelectedKeys.splice(existingIdx, 1);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onboardingErrEl.textContent = '';
+      onboardingErrEl.classList.remove('show');
+      const idx = onboardSelectedKeys.indexOf(preset.key);
+      if (idx >= 0) {
+        onboardSelectedKeys.splice(idx, 1);
       } else {
         onboardSelectedKeys.push(preset.key);
       }
-      playClickTick(existingIdx >= 0 ? 820 : 1160);
+      playClickTick(idx >= 0 ? 860 : 1180);
       renderOnboardingChoices();
     });
-    onboardGridEl.appendChild(btn);
+
+    onboardingGridEl.appendChild(btn);
   });
 
   const count = onboardSelectedKeys.length;
   const ready = count >= 2;
-  onboardStartBtn.disabled = !ready;
-  onboardStartBtn.setAttribute('aria-disabled', String(!ready));
+  onboardingStartBtn.disabled = !ready;
+  onboardingStartBtn.setAttribute('aria-disabled', String(!ready));
   if (count === 0) {
-    onboardStatusEl.textContent = '2つ以上選択してください';
+    onboardingStatusEl.textContent = '2つ以上選択してください';
   } else if (count === 1) {
-    onboardStatusEl.textContent = 'あと1つ以上選択してください（現在 1 件）';
+    onboardingStatusEl.textContent = 'あと1つ以上選択してください（現在 1件）';
   } else {
-    onboardStatusEl.textContent = `${count}件選択中 — 「マイSNS」を作成します`;
+    onboardingStatusEl.textContent = `${count}件選択中 — 「マイSNS」パッケージを作成します`;
   }
 }
 
 function openOnboarding(): void {
-  if (!mounted) {
-    return;
-  }
-  onboardingOpen = true;
-  phoneEl.classList.add('onboarding-active');
+  if (!mounted) return;
+  if (isMenuOpen) closeMenu();
+  isOnboardingOpen = true;
   onboardSelectedKeys = [];
-  onboardErrEl.textContent = '';
-  onboardErrEl.classList.remove('on');
+  onboardingErrEl.textContent = '';
+  onboardingErrEl.classList.remove('show');
   renderOnboardingChoices();
-  onboardOverlayEl.classList.add('on');
+  onboardingOverlay.classList.add('open');
+  onboardingOverlay.setAttribute('aria-hidden', 'false');
+}
+
+function closeOnboardingVisual(): void {
+  isOnboardingOpen = false;
+  if (onboardingOverlay) {
+    onboardingOverlay.classList.remove('open');
+    onboardingOverlay.setAttribute('aria-hidden', 'true');
+  }
 }
 
 function completeOnboarding(): void {
-  if (!boundHandlers) {
-    return;
-  }
+  if (!boundHandlers) return;
   if (onboardSelectedKeys.length < 2) {
-    onboardErrEl.textContent = '2つ以上選択してください。';
-    onboardErrEl.classList.add('on');
+    onboardingErrEl.textContent = '2つ以上選択してください';
+    onboardingErrEl.classList.add('show');
     return;
   }
 
@@ -2767,8 +3531,8 @@ function completeOnboarding(): void {
     .map((key) => ONBOARDING_SNS_PRESETS.find((p) => p.key === key))
     .filter((p): p is OnboardingSnsPreset => Boolean(p));
   if (chosenPresets.length < 2) {
-    onboardErrEl.textContent = '2つ以上選択してください。';
-    onboardErrEl.classList.add('on');
+    onboardingErrEl.textContent = '2つ以上選択してください';
+    onboardingErrEl.classList.add('show');
     return;
   }
 
@@ -2776,7 +3540,6 @@ function completeOnboarding(): void {
   const createdItemIds: string[] = [];
   const tplId = `preset-init-${now}`;
 
-  // 初回サンプル項目（未編集のままのもの）のみクリーンアップして選択順に並べる
   const untouchedSampleIds = currentItems
     .filter(
       (it) =>
@@ -2816,2590 +3579,1873 @@ function completeOnboarding(): void {
   }
 
   if (onboardingSaveError) {
-    onboardErrEl.textContent = ERROR_MESSAGES[onboardingSaveError];
-    onboardErrEl.classList.add('on');
+    onboardingErrEl.textContent = ERROR_MESSAGES[onboardingSaveError];
+    onboardingErrEl.classList.add('show');
     onboardingSaveError = null;
     return;
   }
 
   markOnboarded();
-  onboardingOpen = false;
-  phoneEl.classList.remove('onboarding-active');
-  onboardOverlayEl.classList.remove('on');
-  playClickTick(1320);
+  closeOnboardingVisual();
+  playClickTick(1340);
 
-  // パッケージモードへ切り替え、作成した「マイSNS」を中央に配置
+  // パッケージモードへ切り替えて「マイSNS」を中央に配置
   currentModeIndex = 1;
-  buildModeEntries();
-  const createdPkgIdx = modes[1].items.findIndex((entry) => entry.id === tplId);
-  modes[1].savedPos = createdPkgIdx >= 0 ? -createdPkgIdx : 0;
-  modes[0].savedPos = 0;
-  currentPos = clampPosForTotal(modes[1].savedPos, modes[1].items.length);
-  lastDetent = Math.round(currentPos);
-  syncPageDots();
+  syncModeSwitcherUi(currentModeIndex);
+  rebuildModesFromStore(tplId);
   buildWheelCards(currentModeIndex);
-  updSel(true);
-  resetHome(false);
-  showPhoneToast('「マイSNS」を作成しました！URLは単一リンクから編集できます', 3400);
+  renderAllCards(1);
+  updateCenterTitle(true);
+  updateSettingsMeta();
+  showMiniToast('「マイSNS」を作成しました！各URLはアカウント側で編集できます', 3400);
 }
 
-/* ==========================================================================
-   Edit Screens (`#ed-card` / `#ed-pkg`)
-   ========================================================================== */
+function handleIncomingLinksPresentation(links: SafeLink[]): void {
+  isWaitingPeer = false;
+  phoneFrame.classList.remove(
+    'sending-step1',
+    'sending-step2',
+    'is-receive-standby',
+    'is-connecting',
+    'is-launching',
+    'is-waiting-peer',
+    'receiving-ready',
+  );
+  exclamationHitZone.classList.remove('active', 'is-step2');
+  swipeUpCue.classList.remove('show');
+  closePeerConfirmModal();
+  updateStageHint();
 
-function setEditAccent(h: number, brand: BrandColorSpec | null = null): void {
-  editEl.style.setProperty('--eh', String(Math.round(h)));
-  if (themeTone === 'color' && brand) {
-    editEl.style.setProperty('--eacc-color', brandPrimaryCss(brand));
-    editEl.style.setProperty('--eacc-fg', brandFgCss(brand));
-  } else {
-    editEl.style.removeProperty('--eacc-color');
-    editEl.style.removeProperty('--eacc-fg');
-  }
-}
-
-function brandAndHueForItemId(itemId: string | undefined): {
-  hue: number;
-  brand: BrandColorSpec | null;
-} {
-  if (!itemId) {
-    return { hue: hueForOrderIndex(currentItems.length), brand: null };
-  }
-  const idx = currentItems.findIndex((i) => i.id === itemId);
-  const item = idx >= 0 ? currentItems[idx] : undefined;
-  const brand = item ? resolveBrandColor({ value: item.value, label: item.label }) : null;
-  const hue = brand ? brand.hue : hueForOrderIndex(idx >= 0 ? idx : currentItems.length);
-  return { hue, brand };
-}
-
-function updateEditCardLiveAccent(): void {
-  const type = edTypeSelect.value;
-  const service = type === 'sns' ? edServiceSelect.value : undefined;
-  const brand = resolveBrandColor({
-    service,
-    value: edUrlInput.value,
-    label: edTitleInput.value,
-  });
-  if (brand) {
-    setEditAccent(brand.hue, brand);
-  } else {
-    const info = brandAndHueForItemId(currentEditTarget?.itemId);
-    setEditAccent(info.hue, null);
-  }
-}
-
-function updateCardInputPlaceholders(): void {
-  const t = edTypeSelect.value;
-  edServiceSelect.style.display = t === 'sns' ? 'block' : 'none';
-  if (t === 'url') {
-    edUrlInput.placeholder = 'https://example.com（https://省略可）';
-  } else if (t === 'sns') {
-    edUrlInput.placeholder =
-      edServiceSelect.value === 'discord'
-        ? 'ユーザーID または https://discord.com/users/...'
-        : '@ユーザー名 または https://...';
-  } else if (t === 'phone') {
-    edUrlInput.placeholder = '090-1234-5678';
-  } else {
-    edUrlInput.placeholder = 'name@example.com';
-  }
-}
-
-function renderPkgChecklist(): void {
-  edPkgListEl.innerHTML = '';
-  if (currentItems.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'mn-empty';
-    empty.textContent = 'まだリンクがありません。下の「＋ 新しいリンクを追加」から登録してください。';
-    edPkgListEl.appendChild(empty);
+  // 相手が受信専用（空の「！」通知）だった場合は送信完了演出へ
+  if (links.length === 0) {
+    const label = activeTransfer?.isReceiveOnly ? '交換完了' : '送信完了';
+    finishSendToastAndReturnHome(label);
     return;
   }
-  currentItems.forEach((item, idx) => {
-    const row = document.createElement('label');
-    row.className = 'ed-row';
-    const brand = resolveBrandColor({ value: item.value, label: item.label });
-    const hue = brand ? brand.hue : hueForOrderIndex(idx);
-    row.style.setProperty('--rh', String(hue));
-    if (brand && themeTone === 'color') {
-      row.style.setProperty('--row-acc', brandPrimaryCss(brand));
-    }
 
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = pkgSelectedIds.has(item.id);
-    cb.addEventListener('change', () => {
-      if (cb.checked) {
-        pkgSelectedIds.add(item.id);
+  // 待機中の要素を静かに隠してから色付き「！」落下＆液体充満演出を再生
+  const heroCard = cardElements[activeCenterIndex];
+  if (heroCard) {
+    heroCard.style.opacity = '0';
+  }
+  bottomCircle.style.opacity = '0';
+  if (receiveEmptyExcEl) {
+    receiveEmptyExcEl.style.transition = 'opacity 0.35s ease-out';
+    receiveEmptyExcEl.style.opacity = '0';
+  }
+
+  const incomingColor = resolveIncomingAccentColor(links);
+  playIncomingExclamationDrop({
+    color: incomingColor,
+    delay: 180,
+    duration: 640,
+    onComplete: () => {
+      openReceivedLinksOverlay(links);
+    },
+  });
+}
+
+function runAdminDemoSend(): void {
+  if (isTransitioning || isSendingStep1 || isSendingStep2 || isEmptySpaceMode) return;
+  closeMenu();
+  window.setTimeout(() => {
+    const nonAddIdx = modes[currentModeIndex].items.findIndex((it) => !it.isAddCard);
+    if (nonAddIdx < 0) {
+      showMiniToast('デモ用のカードがありません（先に1件追加してください）');
+      return;
+    }
+    const targetItem = modes[currentModeIndex].items[nonAddIdx]!;
+    currentPos = -nonAddIdx;
+    modes[currentModeIndex].savedPos = currentPos;
+    lastDetent = Math.round(currentPos);
+    renderAllCards(1);
+    updateCenterTitle(true);
+
+    isDemoPreviewMode = true;
+    activeCenterIndex = nonAddIdx;
+    pullProgress = 0.92;
+    const accent = getItemAccentColor(currentModeIndex, nonAddIdx).bg;
+    activeTransfer = {
+      kind: currentModeIndex === 0 ? 'account' : 'package',
+      title: targetItem.title,
+      itemIds: currentModeIndex === 0 ? [targetItem.id] : [],
+      templateIds: currentModeIndex === 1 ? [targetItem.id] : undefined,
+      isReceiveOnly: false,
+      accentColor: accent,
+    };
+    dropAndLandAtBottom(nonAddIdx, false);
+
+    window.setTimeout(() => {
+      if (!isDemoPreviewMode || !isSendingStep1) return;
+      matchedSession = { sessionId: `demo-send-${Date.now()}`, role: 'sender' };
+      openPeerConfirmModal(matchedSession);
+    }, 850);
+  }, 300);
+}
+
+function runAdminDemoReceive(): void {
+  if (isTransitioning || isSendingStep1 || isSendingStep2 || isEmptySpaceMode) return;
+  closeMenu();
+  window.setTimeout(() => {
+    isDemoPreviewMode = true;
+    const demoLinks: SafeLink[] = [
+      {
+        type: 'sns',
+        label: 'Instagram (デモ)',
+        value: 'https://instagram.com/example',
+        domain: 'instagram.com',
+      },
+      {
+        type: 'sns',
+        label: 'X (デモ)',
+        value: 'https://x.com/example',
+        domain: 'x.com',
+      },
+    ];
+    phoneFrame.classList.add('is-empty-space');
+    bottomSwipeZone.classList.add('hidden');
+    cardElements.forEach((card, i) => {
+      renderSingleCard(card, i, cardElements.length, currentPos, 0, modes[currentModeIndex]);
+    });
+    handleIncomingLinksPresentation(demoLinks);
+  }, 300);
+}
+
+// ============================================================================
+// じっくりウェーブ式モード切替
+// ============================================================================
+
+function syncModeSwitcherUi(activeIdx: 0 | 1): void {
+  if (!modeSwitchBtns) return;
+  modeSwitchBtns.forEach((btn, idx) => {
+    const isActive = idx === activeIdx;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+  });
+}
+
+function switchModeWithWave(nextModeIndex: 0 | 1, direction: 1 | -1): void {
+  if (
+    isTransitioning ||
+    isMenuOpen ||
+    isSendingStep1 ||
+    isSendingStep2 ||
+    isDetailOpen ||
+    isEmptySpaceMode ||
+    isWaitingPeer ||
+    isOnboardingOpen ||
+    isLinkConfirmOpen ||
+    isActionConfirmOpen ||
+    nextModeIndex === currentModeIndex
+  ) {
+    return;
+  }
+  isTransitioning = true;
+  if (snapAnimId !== null) {
+    cancelAnimationFrame(snapAnimId);
+    snapAnimId = null;
+  }
+  velocity = 0;
+
+  syncModeSwitcherUi(nextModeIndex);
+
+  const oldMode = modes[currentModeIndex];
+  const oldCards = [...cardElements];
+  const oldPos = currentPos;
+  const oldTotal = oldCards.length;
+
+  const getWaveDelay = (rel: number): number => {
+    const normalized = direction === 1 ? rel + 2 : 2 - rel;
+    return Math.max(0, normalized) * 95;
+  };
+
+  const oldDelays = oldCards.map((_, i) => getWaveDelay(wrapSlot(i + oldPos, oldTotal)));
+  const retractDur = 280;
+  const maxOldDelay = oldDelays.length > 0 ? Math.max(...oldDelays) : 0;
+  const phase1End = maxOldDelay + retractDur;
+
+  playClickTick(1050);
+  window.setTimeout(() => playClickTick(900), 140);
+  window.setTimeout(() => playClickTick(760), 280);
+
+  const startTime = performance.now();
+
+  function animateRetractPhase(now: number): void {
+    const elapsed = now - startTime;
+
+    oldCards.forEach((card, i) => {
+      const localT = (elapsed - oldDelays[i]!) / retractDur;
+      if (localT <= 0) {
+        renderSingleCard(card, i, oldTotal, oldPos, 1, oldMode);
+      } else if (localT >= 1) {
+        renderSingleCard(card, i, oldTotal, oldPos, 0, oldMode);
       } else {
-        pkgSelectedIds.delete(item.id);
+        const easeInCubic = localT * localT * localT;
+        renderSingleCard(card, i, oldTotal, oldPos, 1 - easeInCubic, oldMode);
       }
-      // Update edit theme accent to first selected item's brand/order color
-      const firstId = Array.from(pkgSelectedIds)[0];
-      const info = firstId
-        ? brandAndHueForItemId(firstId)
-        : { hue: hueForOrderIndex(0), brand: null };
-      setEditAccent(info.hue, info.brand);
     });
 
-    const tx = document.createElement('div');
-    tx.className = 'tx';
-    const m = document.createElement('div');
-    m.className = 'm';
-    m.textContent = item.label;
-    const u = document.createElement('div');
-    u.className = 'u';
-    u.textContent = item.value;
-    tx.append(m, u);
-
-    row.append(cb, tx);
-    edPkgListEl.appendChild(row);
-  });
-}
-
-function showEditError(msg: string | null): void {
-  if (!msg) {
-    edCardErrEl.classList.remove('on');
-    edPkgErrEl.classList.remove('on');
-    edCardErrEl.textContent = '';
-    edPkgErrEl.textContent = '';
-    return;
-  }
-  if (edCardEl.classList.contains('on')) {
-    edCardErrEl.textContent = msg;
-    edCardErrEl.classList.add('on');
-  } else {
-    edPkgErrEl.textContent = msg;
-    edPkgErrEl.classList.add('on');
-  }
-}
-
-function openEdit(ctx: EditContext): void {
-  if (busy || isTransitioning || curStep === 'edit') {
-    return;
-  }
-  showEditError(null);
-  const mode = modes[ctx.modeIndex]!;
-  const entry = mode.items[ctx.itemIndex];
-  const isPkg = ctx.modeIndex === 1 && !ctx.forceNewCard;
-
-  edCardEl.classList.toggle('on', !isPkg);
-  edPkgEl.classList.toggle('on', isPkg);
-
-  if (isPkg) {
-    const tpl =
-      entry?.kind === 'package'
-        ? (entry.template ?? currentTemplates.find((t) => t.id === entry.id))
-        : undefined;
-    currentEditTarget = { modeIndex: 1, templateId: tpl?.id };
-    edPkgNameInput.value = tpl ? tpl.name : '';
-    pkgSelectedIds = new Set(tpl ? tpl.itemIds : currentItems.map((i) => i.id));
-    edPkgDelBtn.style.display = tpl ? '' : 'none';
-    setEditAccent(entry?.hue ?? 215, entry?.innerBrands?.[0] ?? null);
-    renderPkgChecklist();
-    edPkgListEl.scrollTop = 0;
-  } else {
-    const item = !ctx.forceNewCard && entry?.kind === 'single' ? entry.contactItem : undefined;
-    currentEditTarget = { modeIndex: 0, itemId: item?.id };
-    edTypeSelect.value = item ? item.type : 'url';
-    const detectedBrandId = item
-      ? resolveBrandColor({ value: item.value, label: item.label })?.id
-      : undefined;
-    const supportedServices = new Set([
-      'x',
-      'instagram',
-      'line',
-      'discord',
-      'github',
-      'tiktok',
-      'youtube',
-    ]);
-    edServiceSelect.value =
-      item?.type === 'sns'
-        ? detectedBrandId && supportedServices.has(detectedBrandId)
-          ? detectedBrandId
-          : ''
-        : 'x';
-    edTitleInput.value = item ? item.label : '';
-    edUrlInput.value = item ? item.value : '';
-    edCardDelBtn.style.display = item ? '' : 'none';
-    updateCardInputPlaceholders();
-    const info = brandAndHueForItemId(item?.id);
-    setEditAccent(info.hue, info.brand);
-  }
-
-  transitionToStep('edit');
-  edSp.set(0);
-  edSp.go(1);
-}
-
-/* ==========================================================================
-   SVG Screen Animations (`wait`, `ok`, `confirm`, `fly`, `recv`, `fail`)
-   ========================================================================== */
-
-function applyWait(): void {
-  const wtf = `translate(${GX} ${(GY + W.dy).toFixed(1)}) rotate(${W.ang.toFixed(2)}) scale(${Math.max(0, wgs.x).toFixed(3)})`;
-  sWaitWg.setAttribute('transform', wtf);
-  sWaitWgr.setAttribute('transform', wtf);
-  sWaitArcg.setAttribute(
-    'transform',
-    `translate(${GX} ${GY}) rotate(${W.arc.toFixed(2)}) scale(${Math.max(0, arcS.x).toFixed(3)})`,
-  );
-  sWaitArcg.style.opacity = String(clamp(0.25 + W.arcom / 260, 0, 1));
-}
-
-function waitTick(dt: number): boolean | void {
-  if (curScreen !== 's-wait') {
-    return false;
-  }
-  W.t += dt;
-  if (W.link) {
-    const ph2 = (W.t % 1.7) / 1.7;
-    sWaitLkr.setAttribute('r', (104 + 34 * (1 - Math.exp(-ph2 * 3))).toFixed(1));
-    sWaitLkr.setAttribute('opacity', (0.6 * Math.exp(-ph2 * 3.2)).toFixed(3));
-  }
-  if (W.mode === 'drop') {
-    W.vy += 1900 * dt;
-    W.y += W.vy * dt;
-    W.ang += W.om * dt;
-    if (W.y >= W.fl && W.vy > 0) {
-      if (!W.bn) {
-        W.bn = true;
-        W.y = W.fl;
-        W.vy = -W.vy * 0.42;
-        W.om = 230;
-        wgs.x = 0.9;
-        wgs.go(1);
-        playClickTick(520);
-      } else {
-        W.y = W.fl;
-        W.vy = 0;
-        W.mode = 'land';
-        angSp.x = W.ang;
-        angSp.v = W.om;
-        angSp.t = Math.round(W.ang / 360) * 360;
-        angSp.on = true;
-        settleCb = () => {
-          W.mode = 'rest';
-          W.om = 0;
-          W.ang = 0;
-          applyWait();
-          if (pendingRecvReveal && curStep === 'waitRecv') {
-            pendingRecvReveal = false;
-            transitionToStep('recv');
-          }
-        };
-        kickEngine();
-      }
-    }
-    W.dy = W.y - GY;
-    W.arcom = 0;
-    applyWait();
-    return;
-  }
-  if (W.mode === 'spin') {
-    const w = (1 - Math.cos((W.t * 2 * Math.PI) / 1.8)) / 2;
-    const ramp = 1 - Math.exp(-W.t * 1.6);
-    W.om = (25 + 535 * w) * ramp;
-    W.ang += W.om * dt;
-    W.arcom = (40 + 660 * w) * ramp;
-  } else {
-    W.arcom *= Math.exp(-dt * 4);
-  }
-  W.arc += W.arcom * dt;
-  applyWait();
-  for (let j = 0; j < sWaitRipEls.length; j += 1) {
-    const el = sWaitRipEls[j]!;
-    if (!W.ripple || W.mode !== 'spin') {
-      el.setAttribute('opacity', '0');
-      continue;
-    }
-    const ph = (W.t + j * 0.55) % 1.65;
-    el.setAttribute('r', (70 + 230 * (1 - Math.exp(-ph * 2.1))).toFixed(1));
-    el.setAttribute('opacity', (0.5 * Math.exp(-ph * 2.2) * Math.min(1, W.t * 2)).toFixed(3));
-  }
-}
-
-function startSettle(rest: number, cb: () => void): void {
-  W.mode = 'settle';
-  const t = Math.ceil((W.ang + 120 - rest) / 360) * 360 + rest;
-  if (prefersReducedMotion()) {
-    W.ang = t;
-    applyWait();
-    cb();
-    return;
-  }
-  settleCb = cb;
-  angSp.x = W.ang;
-  angSp.v = W.om;
-  angSp.t = t;
-  angSp.on = true;
-  kickEngine();
-}
-
-function enterWaitMode(from: 'pull' | 'home' | 'other', ripple: boolean, drop: boolean): void {
-  angSp.on = false;
-  settleCb = null;
-  W.link = false;
-  sWaitLkc.style.display = 'none';
-  W.dy = 0;
-  W.ang = 0;
-  sWaitWg.style.display = drop ? 'none' : '';
-  sWaitWgr.style.display = drop ? '' : 'none';
-  W.om = 0;
-  W.arc = 0;
-  W.arcom = 0;
-  W.mode = 'spin';
-  W.t = 0;
-  W.ripple = ripple;
-  arcS.set(0);
-
-  if (from === 'pull') {
-    wgs.set(1);
-  } else {
-    wgs.set(0);
-    wgs.timer = setTimeout(() => wgs.go(1), 160);
-  }
-  arcS.timer = setTimeout(() => arcS.go(1), from === 'pull' ? 0 : 260);
-  if (from === 'home') {
-    dep.go(0);
-  } else if (from !== 'pull') {
-    dep.set(0);
-  }
-
-  if (drop) {
-    if (wgs.timer !== null) clearTimeout(wgs.timer);
-    if (arcS.timer !== null) clearTimeout(arcS.timer);
-    wgs.set(1);
-    arcS.set(0);
-    W.fl = FLOOR;
-    W.dy = FLOOR - GY;
-    if (prefersReducedMotion()) {
-      W.mode = 'rest';
+    if (elapsed < phase1End) {
+      requestAnimationFrame(animateRetractPhase);
     } else {
-      W.mode = 'drop';
-      W.y = -150;
-      W.vy = 0;
-      W.om = 0;
-      W.bn = false;
-      W.dy = -150 - GY;
-    }
-  }
-  applyWait();
-  addTicker(waitTick);
-}
+      oldCards.forEach((card) => card.remove());
 
-function enterLinkMode(): void {
-  enterWaitMode('pull', false, false);
-  if (arcS.timer !== null) {
-    clearTimeout(arcS.timer);
-    arcS.timer = null;
-  }
-  arcS.set(0);
-  W.mode = 'rest';
-  W.ang = 0;
-  W.om = 0;
-  W.arcom = 0;
-  W.link = true;
-  sWaitLkc.style.display = '';
-  applyWait();
-}
+      currentModeIndex = nextModeIndex;
+      const newMode = modes[currentModeIndex];
+      currentPos = newMode.savedPos;
+      lastDetent = Math.round(currentPos);
+      buildWheelCards(currentModeIndex);
+      updateCenterTitle(true);
+      renderAllCards(0);
 
-function applyFly(): void {
-  const sy = 1 + Math.min(0.45, Math.abs(F.vy) / 2400);
-  const sx = 1 / Math.sqrt(sy);
-  sFlyFi.setAttribute(
-    'transform',
-    `translate(${GX} ${F.y.toFixed(1)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)})`,
-  );
-  const len = clamp(Math.abs(F.vy) * 0.13, 0, 230);
-  const op = clamp(Math.abs(F.vy) / 700, 0, 0.45);
-  [sFlyFt1, sFlyFt2].forEach((el, k) => {
-    el.setAttribute('transform', `translate(${GX} ${(F.y + 79 * sy + 4 + k * 14).toFixed(1)})`);
-    el.setAttribute('height', (len * (k ? 0.75 : 1)).toFixed(1));
-    el.setAttribute('opacity', op.toFixed(3));
-  });
-  const hv = F.ph === 'idle';
-  sFlyFh.setAttribute(
-    'opacity',
-    hv ? (0.25 + 0.55 * (0.5 + 0.5 * Math.sin(F.t * 4))).toFixed(2) : '0',
-  );
-  sFlyFh.setAttribute(
-    'transform',
-    `translate(${GX} ${(F.y - 94 - 5 * Math.sin(F.t * 4)).toFixed(1)})`,
-  );
-}
-
-function startFly(): void {
-  F.y = REST;
-  F.vy = 0;
-  F.t = 0;
-  F.tl = 0;
-  F.ph = 'idle';
-  applyFly();
-  addTicker(flyTick);
-}
-
-function flyTick(dt: number): boolean | void {
-  if (curScreen !== 's-fly') {
-    return false;
-  }
-  F.t += dt;
-  if (F.ph === 'idle') {
-    F.y = REST + 4 * Math.sin(F.t * 2.4);
-    F.vy = 0;
-  } else if (F.ph === 'back') {
-    F.vy += (-150 * (F.y - REST) - 15 * F.vy) * dt;
-    F.y += F.vy * dt;
-    if (Math.abs(F.y - REST) < 0.6 && Math.abs(F.vy) < 6) {
-      F.ph = 'idle';
-      F.t = 0;
-    }
-  } else if (F.ph === 'launch') {
-    F.vy += (-1000 - 1400 * Math.min(1, (F.t - F.tl) / 0.9)) * dt;
-    F.y += F.vy * dt;
-    if (F.y < -260) {
-      F.y = -260;
-      applyFly();
-      F.ph = 'gone';
-      onFlyLaunched();
-      return false;
-    }
-  }
-  applyFly();
-}
-
-function onFlyLaunched(): void {
-  vibratePattern([40, 25, 70]);
-  void boundHandlers?.onConfirmSend?.();
-  if (curStep !== 'fly') {
-    return;
-  }
-  // 相手の「！」（または空の「！」完了通知）がまだ届いていない場合は、ホームへ戻らず受信待機を維持する
-  stepTimer = setTimeout(() => {
-    stepTimer = null;
-    if (curStep === 'fly' && !backendReceiveTriggered) {
-      pendingRecvReveal = false;
-      transitionToStep('waitRecv');
-    }
-  }, 220);
-}
-
-function wavePts(level: number, A: number, ph: number, k: number): string {
-  let s = '';
-  for (let x = 0; x <= 360; x += 10) {
-    const y = level + A * Math.sin(k * x + ph) + A * 0.45 * Math.sin(2.3 * k * x - ph * 1.4);
-    s += `${x ? ' L' : 'M'}${x} ${y.toFixed(1)}`;
-  }
-  return s;
-}
-
-function stirLiquid(speed: number): void {
-  if (curScreen === 's-recv') {
-    WT.sa = Math.min(22, WT.sa + Math.abs(speed) * 0.05);
-  }
-}
-
-function startWater(): void {
-  LY.forEach((q, i) => q.set(840 + LOFF[i]! + 10 * i));
-  WT.t0 = performance.now();
-  WT.sa = 0;
-  BS.forEach((o) => {
-    o.y = 860 + Math.random() * 260;
-    o.vy = 0;
-  });
-  sRecvRg.setAttribute('opacity', '1');
-  sRecvRgw.setAttribute('opacity', '0');
-  recvOverlayEl.classList.remove('cards-in');
-  if (recvCardsTimer !== null) {
-    clearTimeout(recvCardsTimer);
-  }
-
-  // 相手が空の「！」（受信のみ）を送ってきた場合は液体をせり上げず、空の枠線「！」＋完了表示のみ行う
-  if (currentReceivedLinks.length === 0) {
-    [sRecvWl1, sRecvWl2, sRecvWl3, sRecvWc1, sRecvWc3].forEach((el) => el.setAttribute('d', ''));
-    sRecvBubEls.forEach((bubEl) => {
-      bubEl.setAttribute('cy', '900');
-      bubEl.setAttribute('r', '0');
-    });
-    sRecvRg.setAttribute('transform', `translate(${GX} ${FLOOR})`);
-    recvCardsTimer = setTimeout(() => {
-      recvCardsTimer = null;
-      if (curStep === 'recv') {
-        recvOverlayEl.classList.add('cards-in');
-      }
-    }, prefersReducedMotion() ? 0 : 180);
-    return;
-  }
-
-  recvCardsTimer = setTimeout(() => {
-    recvCardsTimer = null;
-    if (curStep === 'recv') {
-      recvOverlayEl.classList.add('cards-in');
-    }
-  }, prefersReducedMotion() ? 0 : 850);
-  addTicker(waterTick);
-}
-
-function waterTick(dt: number, now: number): boolean | void {
-  if (curScreen !== 's-recv') {
-    LY.forEach((q) => {
-      q.on = false;
-    });
-    return false;
-  }
-  const p = Math.min(1, (now - WT.t0) / 2400);
-  const e = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
-  const base = prefersReducedMotion() ? 270 : 840 - 570 * e;
-  WT.ph += dt * 2.6;
-  WT.sa *= Math.exp(-dt * 2.2);
-
-  const wlEls = [sRecvWl1, sRecvWl2, sRecvWl3];
-  for (let i = 0; i < 3; i += 1) {
-    const sp = LY[i]!;
-    sp.t = base + LOFF[i]!;
-    sp.on = true;
-    const A = 3 + Math.min(16, Math.abs(sp.v) / 36) + WT.sa * (1 - i * 0.25);
-    const d = wavePts(sp.x, A, WT.ph * (1 + i * 0.18) + i * 1.9, 0.021 - i * 0.002);
-    wlEls[i]!.setAttribute('d', `${d} L360 900 L0 900 Z`);
-    if (i === 0) sRecvWc1.setAttribute('d', d);
-    if (i === 2) sRecvWc3.setAttribute('d', d);
-  }
-
-  const lv = LY[0].x;
-  for (let k = 0; k < BS.length; k += 1) {
-    const o = BS[k]!;
-    o.vy = Math.max(-150, o.vy - 45 * dt);
-    o.y += o.vy * dt;
-    o.x += Math.sin(now / 480 + o.ph) * 16 * dt;
-    if (o.y < lv + 8) {
-      o.y = 840 + Math.random() * 220;
-      o.x = 20 + Math.random() * 320;
-      o.vy = -(20 + Math.random() * 30);
-    }
-    const bubEl = sRecvBubEls[k];
-    if (bubEl) {
-      bubEl.setAttribute('cx', o.x.toFixed(1));
-      bubEl.setAttribute('cy', o.y.toFixed(1));
-      bubEl.setAttribute('r', o.r.toFixed(1));
+      window.setTimeout(() => {
+        startExpandPhase();
+      }, 90);
     }
   }
 
-  const gt = `translate(${GX} ${(FLOOR + 2.5 * Math.sin(now / 430)).toFixed(2)})`;
-  sRecvRg.setAttribute('transform', gt);
-  sRecvRgw.setAttribute('transform', gt);
-  // 液体が「！」を覆いながらせり上がるにつれて色が抜け、空っぽの枠線「！」へ変わる
-  const drain = clamp((FLOOR + 30 - lv) / 90, 0, 1);
-  sRecvRg.setAttribute('opacity', (1 - drain).toFixed(2));
-  sRecvRgw.setAttribute('opacity', drain.toFixed(2));
-}
+  function startExpandPhase(): void {
+    const newMode = modes[currentModeIndex];
+    const newCards = cardElements;
+    const newTotal = newCards.length;
+    const newDelays = newCards.map((_, i) => getWaveDelay(wrapSlot(i + currentPos, newTotal)));
+    const expandDur = 340;
+    const maxNewDelay = newDelays.length > 0 ? Math.max(...newDelays) : 0;
+    const phase2End = maxNewDelay + expandDur;
 
-function applyFailVisual(): void {
-  // 棒部分は下端 (180, 459) を支点にコテッと傾く
-  sFailStem.setAttribute(
-    'transform',
-    `translate(${GX} ${GY + 79}) rotate(${failStemSp.x.toFixed(2)}) translate(0 -79)`,
-  );
-  // 頭の丸は重力落下・床バウンド・横転がり（純粋なエラー色フラット塗り・影なし）
-  const sy = clamp(failDotSq.x, 0.65, 1.25);
-  const sx = 1 / Math.sqrt(sy);
-  sFailDot.setAttribute(
-    'transform',
-    `translate(${FAIL.x.toFixed(1)} ${FAIL.y.toFixed(1)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) rotate(${FAIL.ang.toFixed(1)})`,
-  );
-}
+    playClickTick(880);
+    window.setTimeout(() => playClickTick(1060), 140);
+    window.setTimeout(() => playClickTick(1260), 280);
 
-function startFailAnimation(): void {
-  vibratePattern([35, 35, 70]);
-  playClickTick(420);
+    const expandStartTime = performance.now();
 
-  FAIL.x = GX;
-  FAIL.y = GY - 65;
-  FAIL.vx = 98;
-  FAIL.vy = -105;
-  FAIL.ang = 0;
-  FAIL.om = 280;
-  FAIL.bounces = 0;
-  FAIL.rolling = false;
-  FAIL.t = 0;
+    function animateExpandPhase(now: number): void {
+      const elapsed = now - expandStartTime;
 
-  if (prefersReducedMotion()) {
-    failStemSp.set(-12);
-    failDotSq.set(1);
-    FAIL.x = 296;
-    FAIL.y = FLOOR;
-    FAIL.ang = 240;
-    applyFailVisual();
-    return;
-  }
-
-  failStemSp.set(0);
-  failStemSp.go(-13, -130);
-  failDotSq.set(1);
-  applyFailVisual();
-  addTicker(failTick);
-}
-
-function failTick(dt: number): boolean | void {
-  if (curScreen !== 's-fail') {
-    return false;
-  }
-  FAIL.t += dt;
-
-  if (!FAIL.rolling) {
-    FAIL.vy += 1950 * dt;
-    FAIL.x += FAIL.vx * dt;
-    FAIL.y += FAIL.vy * dt;
-    FAIL.ang += FAIL.om * dt;
-
-    if (FAIL.y >= FLOOR && FAIL.vy > 0) {
-      FAIL.y = FLOOR;
-      if (FAIL.vy > 85) {
-        FAIL.bounces += 1;
-        FAIL.vy = -FAIL.vy * 0.43;
-        FAIL.vx = Math.max(FAIL.vx * 0.92, 68);
-        FAIL.om = (FAIL.vx / 14) * (180 / Math.PI);
-        failDotSq.x = 0.72;
-        failDotSq.go(1);
-        if (FAIL.bounces <= 2) {
-          playClickTick(Math.max(220, 360 - FAIL.bounces * 55));
-        }
-      } else {
-        FAIL.vy = 0;
-        FAIL.rolling = true;
-      }
-    }
-  } else {
-    // 床面をコロコロ横へ転がりながら減速停止
-    FAIL.vx *= Math.exp(-dt * 1.45);
-    FAIL.x += FAIL.vx * dt;
-    FAIL.om = (FAIL.vx / 14) * (180 / Math.PI);
-    FAIL.ang += FAIL.om * dt;
-  }
-
-  // 右端に到達したら軽く跳ね返って画面内に収める
-  if (FAIL.x > 332) {
-    FAIL.x = 332;
-    FAIL.vx = -Math.abs(FAIL.vx) * 0.35;
-  } else if (FAIL.x < 28) {
-    FAIL.x = 28;
-    FAIL.vx = Math.abs(FAIL.vx) * 0.35;
-  }
-
-  applyFailVisual();
-
-  if (FAIL.rolling && Math.abs(FAIL.vx) < 2 && !failStemSp.on && !failDotSq.on) {
-    FAIL.vx = 0;
-    return false;
-  }
-}
-
-function enterSvgScreen(id: ScreenId): void {
-  const screenEl = svgEl.querySelector(`#${id}`);
-  if (screenEl) {
-    screenEl.querySelectorAll<AnimatedSvgEl>('[data-e]').forEach((el) => {
-      const sp = el._sp;
-      if (!sp) return;
-      sp.set(0);
-      sp.timer = setTimeout(() => sp.go(1), el._d ?? 0);
-    });
-  }
-  if (id === 's-fail') {
-    startFailAnimation();
-  }
-  if (id === 's-recv') {
-    startWater();
-  }
-  if (id === 's-fly') {
-    startFly();
-  }
-}
-
-/* ==========================================================================
-   Overlay Rendering (`wait`, `confirm`, `recv`)
-   ========================================================================== */
-
-function updateWaitOverlay(): void {
-  const isWait =
-    !pendingRecvReveal && (curStep === 'link' || curStep === 'waitSend' || curStep === 'waitRecv');
-  waitOverlayEl.classList.toggle('on', isWait);
-  if (!isWait) {
-    return;
-  }
-  if (curStep === 'link') {
-    waitTopHintEl.textContent = '「！」を同時にタップ';
-  } else if (curStep === 'waitSend') {
-    waitTopHintEl.textContent = '相手を探しています…';
-  } else {
-    waitTopHintEl.textContent = matchedSession
-      ? '相手の送信を待っています…'
-      : '「！」を同時にタップ';
-  }
-}
-
-function populateConfirmOverlay(): void {
-  const session = matchedSession;
-  const isRecvOnly = (activeTransfer?.isReceiveOnly ?? false) || session?.role === 'receiver';
-  const badge = deriveVerificationBadge(session?.sessionId ?? 'match');
-
-  sConfirmEmoji.textContent = badge.emoji;
-  sConfirmCode.textContent = badge.code;
-  sConfirmTitle.textContent = isRecvOnly
-    ? '受信のみ（受け取る）'
-    : `${(activeTransfer?.title ?? '連絡先').slice(0, 12)}を送信`;
-  cfVerifyEl.textContent = `相手と ${badge.emoji} ${badge.code} が同じか確認`;
-
-  cfCardEl.innerHTML = '';
-  const head = document.createElement('div');
-  head.className = 'cf-card-head';
-  head.textContent = isRecvOnly
-    ? 'あなたの送信内容：なし（受信のみ）'
-    : `送信するリンク（${activeTransfer?.items.length ?? 0}件）`;
-  cfCardEl.appendChild(head);
-
-  if (isRecvOnly) {
-    const row = document.createElement('div');
-    row.className = 'cf-item';
-    const t = document.createElement('div');
-    t.className = 'cf-item-title';
-    t.textContent = '自分の連絡先は送信せず、相手のリンクのみ受け取ります。';
-    row.appendChild(t);
-    cfCardEl.appendChild(row);
-  } else {
-    for (const item of activeTransfer?.items ?? []) {
-      const row = document.createElement('div');
-      row.className = 'cf-item';
-      const t = document.createElement('div');
-      t.className = 'cf-item-title';
-      t.textContent = item.label;
-      const u = document.createElement('div');
-      u.className = 'cf-item-url';
-      u.textContent = item.value;
-      row.append(t, u);
-      cfCardEl.appendChild(row);
-    }
-  }
-}
-
-function populateRecvOverlay(): void {
-  recvListEl.innerHTML = '';
-  if (currentReceivedLinks.length === 0) {
-    recvTitleEl.textContent = '送信が完了しました';
-    recvSubEl.textContent = '相手は受信のみ（空の「！」）でした';
-    return;
-  }
-  recvTitleEl.textContent = '連絡先を受け取りました';
-  recvSubEl.textContent = 'リンクをタップして確認後に開く ・ 液面をなぞると揺れます';
-  currentReceivedLinks.forEach((link, idx) => {
-    const card = document.createElement('div');
-    card.className = 'recv-card';
-    const hue = resolveHueForSafeLink(link, idx);
-
-    const dot = document.createElement('div');
-    dot.className = 'recv-card-dot';
-    dot.style.setProperty('--rh', String(hue));
-    const linkBrand = resolveBrandColor({ domain: link.domain, value: link.value, label: link.label });
-    if (linkBrand && themeTone === 'color') {
-      dot.style.setProperty('--dot-bg', brandCardBgCss(linkBrand));
-    }
-
-    const meta = document.createElement('div');
-    meta.className = 'recv-card-meta';
-    const label = document.createElement('div');
-    label.className = 'recv-card-label';
-    label.textContent = link.label;
-    const domain = document.createElement('div');
-    domain.className = 'recv-card-domain';
-    domain.textContent = `${link.domain} · ${link.value}`;
-    meta.append(label, domain);
-
-    const openTag = document.createElement('span');
-    openTag.className = 'recv-open-tag';
-    openTag.textContent = '開く';
-
-    card.append(dot, meta, openTag);
-    card.addEventListener('click', (e) => {
-      e.stopPropagation();
-      boundHandlers?.onOpenLink(link);
-    });
-    recvListEl.appendChild(card);
-  });
-}
-
-/* ==========================================================================
-   Central Step Transition Controller
-   ========================================================================== */
-
-const STEP_TO_SCREEN: Record<FlowStepName, ScreenId> = {
-  home: 's-ring',
-  pull: 's-ring',
-  link: 's-wait',
-  waitSend: 's-wait',
-  waitRecv: 's-wait',
-  ok: 's-ok',
-  confirm: 's-confirm',
-  fly: 's-fly',
-  recv: 's-recv',
-  fail: 's-fail',
-  edit: 's-edit',
-};
-
-function applyScreenVisibility(scr: ScreenId, instant = false): void {
-  curScreen = scr;
-  const allIds: ScreenId[] = [
-    's-ring',
-    's-wait',
-    's-ok',
-    's-fail',
-    's-confirm',
-    's-recv',
-    's-fly',
-    's-edit',
-  ];
-  const instantEls: Element[] = [];
-  if (instant) {
-    for (const id of allIds) {
-      const el = svgEl.querySelector(`#${id}`);
-      if (el) {
-        el.classList.add('instant');
-        instantEls.push(el);
-      }
-    }
-    homeEl.classList.add('instant');
-    instantEls.push(homeEl);
-  }
-  const isFail = scr === 's-fail';
-  if (isFail) {
-    // 失敗画面へ切り替わる瞬間に待機側（#s-wait）要素や引き上げ要素の透け・重なりを完全に排除
-    showPull(false);
-    sWaitWg.style.display = 'none';
-    sWaitWgr.style.display = 'none';
-    sWaitLkc.style.display = 'none';
-    sWaitArcg.style.opacity = '0';
-    sWaitRipEls.forEach((el) => el.setAttribute('opacity', '0'));
-  }
-  for (const id of allIds) {
-    const el = svgEl.querySelector(`#${id}`);
-    if (!el) {
-      continue;
-    }
-    el.classList.toggle('on', id === scr);
-    el.classList.toggle('hidden-now', isFail && id !== 's-fail');
-  }
-  homeEl.classList.toggle('on', scr === 's-ring');
-  editEl.classList.toggle('on', scr === 's-edit');
-  confirmOverlayEl.classList.toggle('on', scr === 's-confirm');
-  flyOverlayEl.classList.toggle('on', scr === 's-fly');
-  recvOverlayEl.classList.toggle('on', scr === 's-recv');
-  failOverlayEl.classList.toggle('on', scr === 's-fail');
-  updateWaitOverlay();
-
-  if (instant) {
-    // レイアウトを同期確定させてチカつき（クロスフェードによる背景透け）を完全防止
-    void svgEl.getBoundingClientRect();
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        for (const el of instantEls) {
-          el.classList.remove('instant');
+      newCards.forEach((card, i) => {
+        const localT = (elapsed - newDelays[i]!) / expandDur;
+        if (localT <= 0) {
+          renderSingleCard(card, i, newTotal, currentPos, 0, newMode);
+        } else if (localT >= 1) {
+          renderSingleCard(card, i, newTotal, currentPos, 1, newMode);
+        } else {
+          const c1 = 1.25;
+          const c3 = c1 + 1;
+          const easeOutBack = 1 + c3 * Math.pow(localT - 1, 3) + c1 * Math.pow(localT - 1, 2);
+          renderSingleCard(card, i, newTotal, currentPos, easeOutBack, newMode);
         }
       });
-    });
+
+      if (elapsed < phase2End) {
+        requestAnimationFrame(animateExpandPhase);
+      } else {
+        renderAllCards(1);
+        isTransitioning = false;
+      }
+    }
+
+    requestAnimationFrame(animateExpandPhase);
+  }
+
+  requestAnimationFrame(animateRetractPhase);
+}
+
+// ============================================================================
+// ドームメニュー制御・履歴・設定・テーマ適用
+// ============================================================================
+
+function switchDomeView(viewId: string): void {
+  const isSub = viewId !== 'dome-menu-main';
+  bottomCircle.classList.toggle('is-subview', isSub);
+  domeMenuViews.forEach((v) => {
+    v.classList.toggle('active', v.id === viewId);
+  });
+}
+
+function openMenu(): void {
+  if (
+    isMenuOpen ||
+    isTransitioning ||
+    isSendingStep1 ||
+    isSendingStep2 ||
+    isDetailOpen ||
+    isEmptySpaceMode ||
+    isWaitingPeer ||
+    isOnboardingOpen ||
+    isLinkConfirmOpen ||
+    isActionConfirmOpen
+  ) {
+    return;
+  }
+  isMenuOpen = true;
+  if (snapAnimId !== null) {
+    cancelAnimationFrame(snapAnimId);
+    snapAnimId = null;
+  }
+  velocity = 0;
+  playClickTick(1220);
+
+  phoneFrame.classList.add('menu-open');
+  bottomCircle.classList.add('open');
+  bottomSwipeZone.classList.add('hidden');
+}
+
+function closeMenu(): void {
+  if (!isMenuOpen) return;
+  isMenuOpen = false;
+  playClickTick(860);
+
+  phoneFrame.classList.remove('menu-open');
+  bottomCircle.classList.remove('open');
+  bottomSwipeZone.classList.remove('hidden');
+
+  window.setTimeout(() => {
+    switchDomeView('dome-menu-main');
+  }, 260);
+}
+
+function applyThemeAndAdminState(): void {
+  phoneFrame.classList.toggle('theme-black', currentBase === 'black');
+  phoneFrame.classList.toggle('is-colorful', currentColor === 'color');
+  phoneFrame.classList.toggle('admin-mode', isAdminMode);
+  document.body.classList.toggle('theme-black-backdrop', currentBase === 'black');
+
+  baseBtns.forEach((b) => b.classList.toggle('active', b.dataset.base === currentBase));
+  colorBtns.forEach((b) => b.classList.toggle('active', b.dataset.color === currentColor));
+
+  adminToggleBtn.classList.toggle('is-active', isAdminMode);
+  adminStateBadge.textContent = isAdminMode ? 'ON' : 'OFF';
+
+  if (settingsSoundBtn) {
+    settingsSoundBtn.textContent = isSoundEnabled ? 'ON' : 'OFF';
+    settingsSoundBtn.classList.toggle('is-active', isSoundEnabled);
   }
 }
 
-function transitionToStep(next: FlowStepName, failText?: string): void {
-  if (stepTimer !== null) {
-    clearTimeout(stepTimer);
-    stepTimer = null;
-  }
-  const prev = curStep;
+function renderHistoryView(): void {
+  if (!domeHistoryList) return;
+  domeHistoryList.innerHTML = '';
 
-  // 失敗時は回転減速（直立戻り）を待たず即座に赤色・失敗演出へ切り替える
-  if (next === 'fail') {
-    angSp.on = false;
-    settleCb = null;
-    busy = false;
-    finishStep(next, prev, failText);
-    return;
-  }
-
-  // Smooth rotational settle from spinning wait -> ok / recv
-  if (curScreen === 's-wait' && W.mode === 'spin' && (next === 'ok' || next === 'recv')) {
-    if (busy) {
+  if (activeHistoryTab === 'received') {
+    if (currentHistory.length === 0) {
+      domeHistoryList.classList.add('is-empty');
+      domeHistoryList.innerHTML = `<div class="dome-empty-text">まだ受信履歴はありません</div>`;
       return;
     }
-    busy = true;
-    startSettle(next === 'ok' ? 180 : 0, () => {
-      busy = false;
-      finishStep(next, prev, failText);
+
+    domeHistoryList.classList.remove('is-empty');
+    currentHistory.forEach((rec) => {
+      const group = document.createElement('div');
+      group.className = 'dome-history-group';
+
+      const timeEl = document.createElement('div');
+      timeEl.className = 'dome-history-time';
+      timeEl.textContent = `${formatDateTime(rec.receivedAt)} · ${rec.links.length}件`;
+      group.appendChild(timeEl);
+
+      rec.links.forEach((link, idx) => {
+        const rowWrap = document.createElement('div');
+        rowWrap.className = 'dome-history-row-wrap';
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'dome-history-link-btn';
+
+        const dotColor =
+          detectServiceEntryFromUrl(link.value)?.color ??
+          (typeof link.hue === 'number'
+            ? hslToHex(link.hue, 72, 50)
+            : CARD_COLOR_PALETTE[idx % CARD_COLOR_PALETTE.length]!.bg);
+
+        btn.innerHTML = `
+          <span class="dome-history-dot" style="background:${dotColor};border-color:${dotColor};"></span>
+          <span class="dome-history-info">
+            <span class="dome-history-label">${escapeHtml(link.label)}</span>
+            <span class="dome-history-domain">${escapeHtml(link.domain)}</span>
+          </span>
+          <span class="dome-history-arrow">↗</span>
+        `;
+
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openLinkConfirmModal(link);
+        });
+
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'dome-history-copy-btn';
+        copyBtn.setAttribute('aria-label', `${link.label}のURLをコピー`);
+        copyBtn.title = 'コピー';
+        copyBtn.textContent = 'コピー';
+        copyBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          playClickTick(1120);
+          copyTextToClipboard(link.value, `${link.label}をコピーしました`);
+        });
+
+        rowWrap.append(btn, copyBtn);
+        group.appendChild(rowWrap);
+      });
+
+      domeHistoryList.appendChild(group);
     });
     return;
   }
 
-  finishStep(next, prev, failText);
-}
-
-function finishStep(next: FlowStepName, prev: FlowStepName, failText?: string): void {
-  curStep = next;
-  const scr = STEP_TO_SCREEN[next];
-  const instantPullToWait = next === 'link' && (prev === 'home' || prev === 'pull');
-  const instantFail = next === 'fail';
-
-  if (next === 'home') {
-    pendingRecvReveal = false;
-    if (recvCardsTimer !== null) {
-      clearTimeout(recvCardsTimer);
-      recvCardsTimer = null;
-    }
-    recvOverlayEl.classList.remove('cards-in');
-    activeTransfer = null;
-    matchedSession = null;
-    resetHome(prev !== 'edit');
-    if (prev === 'recv') {
-      // #s-recv の 0.3s フェードアウト中に液体グラデーション(#lg)や --sel が変色しないよう、完了後に色相を戻す
-      const entry = currentEntry();
-      infTitleEl.textContent = entry.title;
-      infSubEl.textContent = entry.subtitle;
-      infoSp.set(0);
-      infoSp.go(1);
-      if (deferredHueTimer !== null) {
-        clearTimeout(deferredHueTimer);
-      }
-      deferredHueTimer = setTimeout(() => {
-        deferredHueTimer = null;
-        if (curStep === 'home') {
-          updSel(true);
-        }
-      }, 330);
-    } else {
-      updSel(true);
-    }
-  } else if (next === 'link') {
-    if (instantPullToWait) {
-      // #pbar / #pdot の座標を SVG #wg (180, 380) と完全一致させてから #s-wait を即時表示
-      pullP.set(PMAX);
-      dotS.set(1);
-      cmp.set(1);
-      drawPull();
-      enterLinkMode();
-      applyScreenVisibility(scr, true);
-      endPullVisual();
-      return;
-    }
-    endPullVisual();
-    enterLinkMode();
-  } else if (next === 'waitSend') {
-    enterWaitMode(prev === 'link' ? 'pull' : 'other', true, false);
-  } else if (next === 'waitRecv') {
-    // 相手の実データ（または空の「！」）が到着済みなら落下演出、未着なら相手の送信を待機するスピン表示
-    if (pendingRecvReveal) {
-      enterWaitMode(prev === 'home' ? 'home' : 'other', false, true);
-    } else {
-      enterWaitMode('other', true, false);
-    }
-  } else if (next === 'confirm') {
-    populateConfirmOverlay();
-  } else if (next === 'recv') {
-    populateRecvOverlay();
-  } else if (next === 'fail') {
-    failTextEl.textContent = failText ?? '検出失敗';
-  }
-
-  applyScreenVisibility(scr, instantFail);
-  if (scr !== 's-ring' && scr !== 's-wait') {
-    enterSvgScreen(scr);
-  }
-
-  if (next === 'ok') {
-    stepTimer = setTimeout(() => {
-      if (curStep === 'ok') {
-        transitionToStep('confirm');
-      }
-    }, 1050);
-  }
-}
-
-function triggerSendOrReceiveFromPull(entry: DialItemEntry): void {
-  if (!boundHandlers) {
+  // 送信履歴タブ
+  if (sentHistory.length === 0) {
+    domeHistoryList.classList.add('is-empty');
+    domeHistoryList.innerHTML = `<div class="dome-empty-text">まだ送信履歴はありません</div>`;
     return;
   }
-  if (lockedSendColors === null) {
-    lockSendColors(entry);
-  }
-  backendReceiveTriggered = false;
-  const isReceiveOnly = entry.kind === 'plus' || entry.itemIds.length === 0;
-  activeTransfer = {
-    title: entry.title,
-    items: entry.items,
-    isReceiveOnly,
-    origin: 'pull',
+
+  domeHistoryList.classList.remove('is-empty');
+  sentHistory.forEach((rec) => {
+    const group = document.createElement('div');
+    group.className = 'dome-history-group';
+
+    const timeEl = document.createElement('div');
+    timeEl.className = 'dome-history-time';
+    timeEl.textContent = `${formatDateTime(rec.sentAt)} · ${rec.title}`;
+    group.appendChild(timeEl);
+
+    rec.links.forEach((link) => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'dome-history-link-btn';
+      row.innerHTML = `
+        <span class="dome-history-dot" style="background:${link.color};border-color:${link.color};"></span>
+        <span class="dome-history-info">
+          <span class="dome-history-label">${escapeHtml(link.label)}</span>
+          <span class="dome-history-domain">${escapeHtml(link.value)}</span>
+        </span>
+        <span class="dome-history-arrow">⧉</span>
+      `;
+      row.addEventListener('click', (e) => {
+        e.stopPropagation();
+        playClickTick(1100);
+        copyTextToClipboard(link.value, `${link.label}のURLをコピーしました`);
+      });
+      group.appendChild(row);
+    });
+
+    domeHistoryList.appendChild(group);
+  });
+}
+
+function updateSettingsMeta(): void {
+  if (!domeSettingsMeta) return;
+  domeSettingsMeta.textContent = `アカウント ${currentItems.length}件 / パッケージ ${currentTemplates.length}件`;
+}
+
+function copyProfileTransferLink(): void {
+  const payload: SharedProfilePayload = {
+    v: 1,
+    items: currentItems.map((it) => ({
+      id: it.id,
+      type: it.type,
+      label: it.label,
+      value: it.value,
+    })),
+    templates: currentTemplates.map((tpl) => ({
+      id: tpl.id,
+      name: tpl.name,
+      itemIds: [...tpl.itemIds],
+    })),
   };
-  matchedSession = null;
+  const encoded = encodeUtf8Base64Url(JSON.stringify(payload));
+  const url = new URL(window.location.href);
+  url.searchParams.set('share_profile', encoded);
+  const fullUrl = url.toString();
 
-  // ＋カード（空ファイル送信）も含め、引き上げ時は同じ「！」待機（link）へ遷移する
-  transitionToStep('link');
-  if (isReceiveOnly) {
-    void boundHandlers.onSelectRole('receiver');
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    void navigator.clipboard
+      .writeText(fullUrl)
+      .then(() => {
+        showMiniToast('引き継ぎリンクをコピーしました');
+      })
+      .catch(() => {
+        window.prompt('このURLを別ブラウザで開いてください', fullUrl);
+      });
   } else {
-    void boundHandlers.onSelectItems(entry.itemIds);
+    window.prompt('このURLを別ブラウザで開いてください', fullUrl);
   }
 }
 
-function commitPull(v: number): void {
-  const entry = currentEntry();
-  lockSendColors(entry);
-  dep.go(0);
-  const enter = () => {
-    triggerSendOrReceiveFromPull(entry);
-  };
-  if (pkgMode()) {
-    pullP.done = () => {
-      dotS.go(1);
-      cmp.done = enter;
-      cmp.go(1);
-    };
-  } else {
-    dotS.go(1);
-    pullP.done = enter;
-  }
-  pullP.go(PMAX, v);
-}
-
-function startManualSearch(): void {
-  if (curStep === 'link') {
-    transitionToStep('waitSend');
-  }
-  if (manualTapTrigger) {
-    const fired = manualTapTrigger();
-    if (fired) {
-      playClickTick(1280);
-    }
-  }
-}
-
-/* ==========================================================================
-   Mount DOM & Bind All Pointer / Touch / Keyboard Interactions
-   ========================================================================== */
+// ============================================================================
+// DOM 構築・イベント配線
+// ============================================================================
 
 function mountUi(): void {
-  if (mounted || typeof document === 'undefined') {
-    return;
-  }
-  const root = document.getElementById('app');
-  if (!root) {
-    return;
-  }
+  if (mounted || typeof document === 'undefined') return;
+  const appRoot = document.getElementById('app');
+  if (!appRoot) return;
 
-  const recvGlyph = glyphMarkup('alert', 'f-sel');
+  loadUiLocalState();
+  rebuildModesFromStore();
 
-  let bubsMarkup = '';
-  for (let bb = 0; bb < 10; bb += 1) {
-    bubsMarkup += '<circle fill="none" stroke="#fff" stroke-width="2" opacity=".75" r="0" cx="0" cy="900"/>';
-  }
+  appRoot.innerHTML = `
+    <div class="phone-frame is-colorful">
+      <div class="alpha-badge" aria-hidden="true">α-test</div>
 
-  root.innerHTML = `
-    <div class="phone" id="phone" aria-label="β-test">
-      <div id="stage-root">
-        <svg id="svg" viewBox="0 0 360 800" role="img" aria-label="β-test 画面">
-          <defs>
-            <linearGradient id="sga" gradientUnits="userSpaceOnUse" x1="0" y1="-79" x2="0" y2="37">
-              <stop offset="0" style="stop-color:var(--sel-a)"/>
-              <stop offset="1" style="stop-color:var(--sel-b)"/>
-            </linearGradient>
-            <linearGradient id="sgi" gradientUnits="userSpaceOnUse" x1="0" y1="-37" x2="0" y2="79">
-              <stop offset="0" style="stop-color:var(--sel-a)"/>
-              <stop offset="1" style="stop-color:var(--sel-b)"/>
-            </linearGradient>
-            <linearGradient id="gg" gradientUnits="userSpaceOnUse" x1="0" y1="-79" x2="0" y2="37">
-              <stop offset="0" style="stop-color:var(--sel-a)"/>
-              <stop offset=".25" style="stop-color:var(--sel-a)"/>
-              <stop offset=".5" style="stop-color:var(--sel-a)"/>
-              <stop offset=".75" style="stop-color:var(--sel-b)"/>
-              <stop offset="1" style="stop-color:var(--sel-b)"/>
-            </linearGradient>
-            <linearGradient id="lg" gradientUnits="userSpaceOnUse" x1="0" y1="250" x2="0" y2="800">
-              <stop offset="0" style="stop-color:var(--sel-a)"/>
-              <stop offset=".18" style="stop-color:var(--sel-a)"/>
-              <stop offset=".4" style="stop-color:var(--sel-a)"/>
-              <stop offset=".55" style="stop-color:var(--sel-a)"/>
-              <stop offset=".72" style="stop-color:var(--sel-b)"/>
-              <stop offset=".86" style="stop-color:var(--sel-b)"/>
-              <stop offset="1" style="stop-color:var(--sel-b)"/>
-            </linearGradient>
-          </defs>
-          <rect class="f-bg" width="360" height="800"/>
-          <g class="scr on" id="s-ring"></g>
-          <g class="scr" id="s-wait">
-            <g id="rip">
-              <circle class="s-sel" fill="none" stroke-width="3" cx="180" cy="380" r="0" opacity="0"/>
-              <circle class="s-sel" fill="none" stroke-width="3" cx="180" cy="380" r="0" opacity="0"/>
-              <circle class="s-sel" fill="none" stroke-width="3" cx="180" cy="380" r="0" opacity="0"/>
-            </g>
-            <g id="arcg" transform="translate(180 380)">
-              <circle class="s-selc" r="97" fill="none" stroke-width="6"/>
-              <path class="s-sel" d="M0 -97 A97 97 0 1 1 -97 0" fill="none" stroke-width="6" stroke-linecap="round"/>
-            </g>
-            <g id="lkc" style="display:none">
-              <circle class="f-selc" cx="180" cy="380" r="104" opacity=".55"/>
-              <circle class="s-sel" fill="none" stroke-width="3" cx="180" cy="380" r="104"/>
-              <circle id="lkr" class="s-sel" fill="none" stroke-width="2" cx="180" cy="380" r="104" opacity="0"/>
-            </g>
-            <g id="wg">${glyphMarkup('alert', 'f-sel')}</g>
-            <g id="wgr" style="display:none">${recvGlyph}</g>
-          </g>
-          <g class="scr" id="s-ok">
-            <circle class="f-okc e" data-e="pop" cx="180" cy="380" r="120"/>
-            <g transform="translate(180 380)">${glyphMarkup('info', 'f-sel')}</g>
-          </g>
-          <g class="scr" id="s-fail">
-            <circle class="f-erc e" data-e="pop" cx="180" cy="380" r="120"/>
-            <g id="fail-stem" transform="translate(180 380)">
-              <rect class="f-er" x="-14" y="-37" width="28" height="116" rx="6"/>
-            </g>
-            <g id="fail-dot" transform="translate(180 315)">
-              <circle class="f-er" cx="0" cy="0" r="14"/>
-            </g>
-          </g>
-          <g class="scr" id="s-confirm">
-            <circle class="f-selc e" data-e="pop" cx="180" cy="180" r="80"/>
-            <text id="cf-emoji" class="t e" data-e="pop" data-d="60" x="180" y="182" font-size="42">✨</text>
-            <text id="cf-code" class="t f-sel e" data-e="pop" data-d="100" x="180" y="218" font-size="18">000</text>
-            <text id="cf-title" class="t f-sel e" data-e="rise" data-d="160" x="180" y="320" font-size="22">〜に送信</text>
-            <g class="e" data-e="rise" data-d="280">
-              <g class="pr" id="b-yes">
-                <rect class="f-sel" x="32" y="360" width="140" height="50" rx="25"/>
-                <text class="t f-onpr" x="102" y="392" font-size="16">はい</text>
-              </g>
-              <g class="pr" id="b-no">
-                <rect class="s-sel" x="188.5" y="360.5" width="139" height="49" rx="24.5" fill="none" stroke-width="1.5"/>
-                <text class="t f-sel" x="258" y="392" font-size="16">いいえ</text>
-              </g>
-            </g>
-            <g class="e" data-e="rise" data-d="420">
-              <rect class="f-sc" x="32" y="450" width="296" height="200" rx="28"/>
-            </g>
-          </g>
-          <g class="scr" id="s-recv">
-            <g id="rg">${recvGlyph}</g>
-            <g id="water">
-              <path id="wl1" fill="url(#lg)" fill-opacity=".5"/>
-              <path id="wl2" fill="url(#lg)" fill-opacity=".78"/>
-              <path id="wl3" fill="url(#lg)"/>
-              <path id="wc1" fill="none" style="stroke:var(--sel)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" opacity=".85"/>
-              <path id="wc3" fill="none" stroke="#fff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/>
-              <g id="bub">${bubsMarkup}</g>
-            </g>
-            <g id="rgw" opacity="0">
-              <rect x="-14" y="-79" width="28" height="116" rx="6" fill="none" stroke="#ffffff" stroke-width="3.2"/>
-              <circle cx="0" cy="65" r="14" fill="none" stroke="#ffffff" stroke-width="3.2"/>
-            </g>
-          </g>
-          <g class="scr" id="s-fly">
-            <g id="fh" class="s-sel" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0">
-              <path d="M-14 0 L0 -12 L14 0"/>
-              <path d="M-14 -18 L0 -30 L14 -18"/>
-            </g>
-            <rect id="ft1" class="f-sel" x="-13" y="0" width="8" height="0" rx="4" opacity="0"/>
-            <rect id="ft2" class="f-sel" x="5" y="0" width="8" height="0" rx="4" opacity="0"/>
-            <g id="fi">${glyphMarkup('info', 'f-sel')}</g>
-          </g>
-          <g class="scr" id="s-edit"></g>
+      <!-- アプリ内ブラウザ警告バナー（LINE / Instagram 等） -->
+      <div id="in-app-banner" class="in-app-banner" role="region" aria-label="ブラウザ案内">
+        <span class="in-app-banner-text">Safari / Chrome で開くと安定して動作します</span>
+        <button type="button" id="in-app-copy-btn" class="in-app-banner-action">引き継ぎURL</button>
+        <button type="button" id="in-app-close-btn" class="in-app-banner-close" aria-label="閉じる">×</button>
+      </div>
+
+      <!-- 画面上部のモード切替（アカウント / パッケージ） -->
+      <div class="mode-switcher" role="tablist" aria-label="モード切替">
+        <button type="button" class="mode-switch-btn active" data-page="0" role="tab" aria-selected="true">アカウント</button>
+        <span class="mode-switch-sep" aria-hidden="true">/</span>
+        <button type="button" class="mode-switch-btn" data-page="1" role="tab" aria-selected="false">パッケージ</button>
+      </div>
+
+      <!-- 中央カードのタイトル表示 -->
+      <div id="center-title" class="center-title"></div>
+
+      <!-- ダイヤルステージ -->
+      <div id="dial-stage" class="dial-stage">
+        <div id="dial-wheel" class="dial-wheel"></div>
+      </div>
+
+      <!-- 詳細展開時の背景・スワイプ用オーバーレイ -->
+      <div id="detail-backdrop" class="detail-backdrop"></div>
+
+      <!-- 下部のドーム -->
+      <div id="bottom-circle" class="bottom-circle">
+        <!-- 通常時の下部ドーム中央に表示する上向きサイン「∧」 -->
+        <div class="dome-open-hint" aria-hidden="true">
+          <svg width="24" height="12" viewBox="0 0 24 12" fill="none">
+            <path d="M2 10L12 2L22 10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+
+        <div id="dome-menu-container" class="dome-menu-container">
+          <!-- トップ一覧ビュー -->
+          <div id="dome-menu-main" class="dome-menu-view active">
+            <nav class="dome-nav-list">
+              <button type="button" class="dome-nav-item" data-menu-target="history">履歴</button>
+              <button type="button" class="dome-nav-item" data-menu-target="settings">設定</button>
+              <button type="button" id="admin-toggle-btn" class="dome-nav-item dome-admin-btn">
+                <span>管理者権限</span>
+                <span id="admin-state-badge" class="dome-state-badge">OFF</span>
+              </button>
+            </nav>
+
+            <!-- 4モード切替（ホワイト / ブラック ｜ モノクロ / カラー） -->
+            <div class="dome-theme-switcher" role="group" aria-label="テーマ切替">
+              <button type="button" class="dome-theme-btn active" data-base="white">ホワイト</button>
+              <span class="dome-theme-sep">/</span>
+              <button type="button" class="dome-theme-btn" data-base="black">ブラック</button>
+              <span class="dome-theme-sep" style="margin: 0 2px;">｜</span>
+              <button type="button" class="dome-theme-btn" data-color="mono">モノクロ</button>
+              <span class="dome-theme-sep">/</span>
+              <button type="button" class="dome-theme-btn active" data-color="color">カラー</button>
+            </div>
+          </div>
+
+          <!-- サブビュー：履歴 -->
+          <div id="dome-view-history" class="dome-menu-view dome-subview">
+            <div class="dome-subview-header">
+              <span class="dome-subview-title">履歴</span>
+            </div>
+            <div class="dome-history-tabs">
+              <button type="button" class="dome-tab-btn active" data-history-tab="received">受信</button>
+              <button type="button" class="dome-tab-btn" data-history-tab="sent">送信</button>
+            </div>
+            <div id="dome-history-list" class="dome-subview-body is-empty">
+              <div class="dome-empty-text">まだ受信履歴はありません</div>
+            </div>
+          </div>
+
+          <!-- サブビュー：設定 -->
+          <div id="dome-view-settings" class="dome-menu-view dome-subview">
+            <div class="dome-subview-header">
+              <span class="dome-subview-title">設定</span>
+            </div>
+            <div class="dome-subview-body">
+              <div class="dome-settings-list">
+                <div class="dome-settings-row">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">バージョン</div>
+                    <div id="dome-settings-meta" class="dome-settings-desc"></div>
+                  </div>
+                  <div class="dome-settings-value">α-test</div>
+                </div>
+
+                <div class="dome-settings-row">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">効果音・振動</div>
+                    <div class="dome-settings-desc">ダイヤル操作時のカチッ音と振動</div>
+                  </div>
+                  <button type="button" id="settings-sound-btn" class="dome-settings-btn is-active">ON</button>
+                </div>
+
+                <div class="dome-settings-row">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">SNSかんたん設定</div>
+                    <div class="dome-settings-desc">使うSNSを選んでまとめて登録</div>
+                  </div>
+                  <button type="button" id="settings-onboarding-btn" class="dome-settings-btn">開く</button>
+                </div>
+
+                <div class="dome-settings-row">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">モーションセンサー</div>
+                    <div class="dome-settings-desc">iOS実機での接触検知許可</div>
+                  </div>
+                  <button type="button" id="settings-sensor-btn" class="dome-settings-btn">許可</button>
+                </div>
+
+                <div class="dome-settings-row">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">データ引き継ぎ</div>
+                    <div class="dome-settings-desc">登録リンクを別ブラウザへ複製</div>
+                  </div>
+                  <button type="button" id="settings-transfer-btn" class="dome-settings-btn">コピー</button>
+                </div>
+
+                <div class="dome-settings-row dome-admin-only">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">手動タップ照合テスト</div>
+                    <div class="dome-settings-desc">待機中の同時タップイベントを発火</div>
+                  </div>
+                  <button type="button" id="settings-manual-tap-btn" class="dome-settings-btn">発火</button>
+                </div>
+
+                <div class="dome-settings-row dome-admin-only">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">デモ：送信フロー</div>
+                    <div class="dome-settings-desc">確認→回転→上スワイプ発射を確認</div>
+                  </div>
+                  <button type="button" id="settings-demo-send-btn" class="dome-settings-btn">再生</button>
+                </div>
+
+                <div class="dome-settings-row dome-admin-only">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">デモ：受信演出</div>
+                    <div class="dome-settings-desc">落下→液体充満→受信一覧を確認</div>
+                  </div>
+                  <button type="button" id="settings-demo-receive-btn" class="dome-settings-btn">再生</button>
+                </div>
+
+                <div class="dome-settings-row dome-admin-only">
+                  <div class="dome-settings-label-wrap">
+                    <div class="dome-settings-label">送信履歴をクリア</div>
+                    <div class="dome-settings-desc">端末内の送信ログを削除</div>
+                  </div>
+                  <button type="button" id="settings-clear-sent-btn" class="dome-settings-btn">削除</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 最下部中央の共通サイン -->
+        <button type="button" id="dome-close-hint" class="dome-close-hint" aria-label="閉じる">
+          <svg class="dome-hint-icon" width="24" height="12" viewBox="0 0 24 12" fill="none">
+            <path d="M2 2L12 10L22 2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- 下部スワイプ・タップ当たり判定 -->
+      <div id="bottom-swipe-zone" class="bottom-swipe-zone"></div>
+
+      <!-- 着地後の「！」下スワイプ＆丸タップ / ステップ2上スワイプ当たり判定 -->
+      <div id="exclamation-hit-zone" class="exclamation-hit-zone"></div>
+
+      <!-- ステップ2（「i」停止時）の上スワイプ誘導サイン -->
+      <div id="swipe-up-cue" class="swipe-up-cue" aria-hidden="true">
+        <svg class="swipe-up-chevron is-top" width="26" height="14" viewBox="0 0 26 14" fill="none">
+          <path d="M3 11L13 3L23 11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
+        <svg class="swipe-up-chevron is-bottom" width="26" height="14" viewBox="0 0 26 14" fill="none">
+          <path d="M3 11L13 3L23 11" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
 
-        <div id="home" class="on">
-          <div class="mode-tabs" id="mode-tabs" role="tablist" aria-label="表示モード切替">
-            <button class="mode-tab" data-page="0" type="button" role="tab">単一リンク</button>
-            <button class="mode-tab active" data-page="1" type="button" role="tab">パッケージ</button>
-          </div>
-          <div id="info">
-            <div id="inf-t"></div>
-            <div id="inf-sub"></div>
-          </div>
-          <div class="dial-stage" id="dial-stage">
-            <div class="dial-wheel" id="dial-wheel"></div>
-          </div>
-          <div class="bottom-circle" id="bottom-circle"></div>
-          <div class="bottom-swipe-zone" id="bottom-swipe-zone" role="button" tabindex="0" aria-label="履歴・メニューを開く">
-            <svg class="dome-chev" viewBox="-14 -8 28 16" aria-hidden="true">
-              <path d="M -10 4 L 0 -5 L 10 4" />
-            </svg>
-          </div>
-          <div id="pbar"><span id="plab"></span></div>
-          <div id="pdot"></div>
-          <div id="menu-scrim"></div>
-          <div id="menu-sheet">
-            <button id="menu-close-trigger" type="button" aria-label="メニューを閉じる">
-              <svg class="mn-close-chev" viewBox="-14 -8 28 16" aria-hidden="true">
-                <path d="M -10 -4 L 0 5 L 10 -4" />
-              </svg>
-            </button>
+      <!-- 待機中のさりげない操作ヒント -->
+      <div id="stage-hint-text" class="stage-hint-text" aria-hidden="true"></div>
 
-            <div class="mn-view active" id="mn-view-history">
-              <div class="mn-scroll" id="mn-scroll"></div>
-              <div class="mn-footer">
-                <button class="mn-theme-btn" id="mn-theme-btn" type="button" aria-label="テーマを切り替え">
-                  <span class="mn-theme-left">
-                    <span class="mn-theme-swatch" aria-hidden="true"></span>
-                    <span class="mn-theme-label" id="mn-theme-label">ホワイト・カラー</span>
-                  </span>
-                  <span class="mn-theme-cycle">切替</span>
-                </button>
-                <button class="mn-gear-btn" id="mn-settings-btn" type="button" aria-label="設定を開く">
-                  <svg class="mn-gear-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <circle cx="12" cy="12" r="3.2" />
-                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                  </svg>
-                </button>
-              </div>
-            </div>
+      <!-- 相手送信待ち中（is-waiting-peer）のキャンセルボタン -->
+      <button type="button" id="waiting-peer-cancel" class="waiting-peer-cancel">キャンセル</button>
 
-            <div class="mn-view" id="mn-view-settings">
-              <div class="st-head">
-                <button class="st-back-btn" id="mn-settings-back" type="button" aria-label="履歴一覧に戻る">
-                  <svg class="st-back-icon" viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M15 18l-6-6 6-6" />
-                  </svg>
-                  <span>履歴</span>
-                </button>
-                <h3 class="st-head-title">設定</h3>
-              </div>
-
-              <div class="mn-settings-scroll" id="mn-settings-scroll">
-                <section class="st-section">
-                  <div class="st-sec-label">テーマ設定</div>
-                  <div class="st-theme-grid">
-                    <button class="st-theme-card" type="button" data-theme-key="white-color">
-                      <div class="st-theme-preview pv-wc" aria-hidden="true">
-                        <span class="st-pv-dots">
-                          <span class="st-pv-dot" style="background:hsl(215 70% 55%)"></span>
-                          <span class="st-pv-dot" style="background:hsl(150 70% 55%)"></span>
-                          <span class="st-pv-dot" style="background:hsl(35 70% 55%)"></span>
-                        </span>
-                      </div>
-                      <div>
-                        <div class="st-theme-name">ホワイト × カラー</div>
-                        <div class="st-theme-sub">Light / Color</div>
-                      </div>
-                    </button>
-                    <button class="st-theme-card" type="button" data-theme-key="white-mono">
-                      <div class="st-theme-preview pv-wm" aria-hidden="true">
-                        <span class="st-pv-dots">
-                          <span class="st-pv-dot" style="background:#1c1c1c"></span>
-                          <span class="st-pv-dot" style="background:#444444"></span>
-                          <span class="st-pv-dot" style="background:#777777"></span>
-                        </span>
-                      </div>
-                      <div>
-                        <div class="st-theme-name">ホワイト × モノクロ</div>
-                        <div class="st-theme-sub">Light / Mono</div>
-                      </div>
-                    </button>
-                    <button class="st-theme-card" type="button" data-theme-key="black-color">
-                      <div class="st-theme-preview pv-bc" aria-hidden="true">
-                        <span class="st-pv-dots">
-                          <span class="st-pv-dot" style="background:hsl(215 70% 68%)"></span>
-                          <span class="st-pv-dot" style="background:hsl(150 70% 68%)"></span>
-                          <span class="st-pv-dot" style="background:hsl(35 70% 68%)"></span>
-                        </span>
-                      </div>
-                      <div>
-                        <div class="st-theme-name">ブラック × カラー</div>
-                        <div class="st-theme-sub">Dark / Color</div>
-                      </div>
-                    </button>
-                    <button class="st-theme-card" type="button" data-theme-key="black-mono">
-                      <div class="st-theme-preview pv-bm" aria-hidden="true">
-                        <span class="st-pv-dots">
-                          <span class="st-pv-dot" style="background:#ececec"></span>
-                          <span class="st-pv-dot" style="background:#c4c4c4"></span>
-                          <span class="st-pv-dot" style="background:#9a9a9a"></span>
-                        </span>
-                      </div>
-                      <div>
-                        <div class="st-theme-name">ブラック × モノクロ</div>
-                        <div class="st-theme-sub">Dark / Mono</div>
-                      </div>
-                    </button>
-                  </div>
-                </section>
-
-                <section class="st-section">
-                  <div class="st-sec-label">管理者権限</div>
-                  <div class="st-box">
-                    <label class="st-toggle-row" for="st-admin-toggle">
-                      <div class="st-row-copy">
-                        <div class="st-row-title">管理者権限</div>
-                        <div class="st-row-desc">テスト補助とデバッグ操作を表示します</div>
-                      </div>
-                      <span class="st-switch">
-                        <input id="st-admin-toggle" type="checkbox" />
-                        <span class="st-slider"></span>
-                      </span>
-                    </label>
-                  </div>
-                </section>
-
-                <section class="st-section">
-                  <div class="st-sec-label">アプリ・テスト情報</div>
-                  <div class="st-box">
-                    <div class="st-kv-row">
-                      <span class="st-kv-k">バージョン</span>
-                      <span class="st-kv-v">β-test (v0.1.0)</span>
-                    </div>
-                    <div class="st-kv-row">
-                      <span class="st-kv-k">保存方式</span>
-                      <span class="st-kv-v">端末内ローカル保存・登録不要</span>
-                    </div>
-                    <div class="st-kv-row">
-                      <span class="st-kv-k">動作モード</span>
-                      <span class="st-kv-v" id="st-mode-val">通常モード</span>
-                    </div>
-                    <div class="st-kv-row">
-                      <span class="st-kv-k">端末データ</span>
-                      <span class="st-kv-v" id="st-data-count">リンク 0件 ・ パッケージ 0件 ・ 履歴 0件</span>
-                    </div>
-                  </div>
-                  <div class="st-actions">
-                    <button class="st-action-btn" id="st-sensor-btn" type="button">
-                      <span>加速度センサー許可を確認</span>
-                      <span class="st-act-tag">テスト</span>
-                    </button>
-                    <button class="st-action-btn st-admin-only" id="st-manual-match-btn" type="button">
-                      <span>手動マッチング待機テスト</span>
-                      <span class="st-act-tag">管理者</span>
-                    </button>
-                    <button class="st-action-btn st-admin-only" id="st-reopen-onboard-btn" type="button">
-                      <span>初回SNS選択を再表示</span>
-                      <span class="st-act-tag">管理者</span>
-                    </button>
-                  </div>
-                </section>
-              </div>
-            </div>
+      <!-- マッチング確認モーダル（showMatchConfirm） -->
+      <div id="peer-confirm-modal" class="peer-confirm-modal" aria-hidden="true">
+        <div class="peer-confirm-card">
+          <div id="peer-confirm-kicker" class="peer-confirm-kicker">送信先の確認</div>
+          <div id="peer-confirm-avatar" class="peer-confirm-avatar">✨</div>
+          <div id="peer-confirm-code" class="peer-confirm-code">000</div>
+          <div class="peer-confirm-verify-note">相手と同じマーク・番号か確認してください</div>
+          <div id="peer-confirm-sub" class="peer-confirm-sub">この相手に送信しますか？</div>
+          <div id="peer-confirm-list" class="peer-confirm-list"></div>
+          <div class="peer-confirm-actions">
+            <button type="button" id="peer-confirm-no" class="peer-confirm-btn is-no">いいえ</button>
+            <button type="button" id="peer-confirm-yes" class="peer-confirm-btn is-yes">はい</button>
           </div>
         </div>
+      </div>
 
-        <div id="edit">
-          <div id="ed-card">
-            <div class="ed-top">
-              <button class="ed-btn back" id="ed-card-back" type="button" aria-label="戻る">‹</button>
-              <span class="sp"></span>
-              <button class="ed-btn del" id="ed-card-del" type="button">消去</button>
-              <button class="ed-btn save" id="ed-card-save" type="button">保存</button>
-            </div>
-            <div class="ed-err" id="ed-card-err"></div>
-            <div class="ed-card-body">
-              <input class="ed-field f-title" id="ed-title" type="text" placeholder="タイトル（例: X / ポートフォリオ）" autocomplete="off"/>
-              <div class="ed-color-bar"></div>
-              <select class="ed-field" id="ed-type">
-                <option value="url">URL（https://...）</option>
-                <option value="sns">SNS（@ID から自動生成）</option>
-                <option value="phone">電話番号</option>
-                <option value="email">メール</option>
-              </select>
-              <select class="ed-field" id="ed-service" style="display:none">
-                <option value="x">X (Twitter)</option>
-                <option value="instagram">Instagram</option>
-                <option value="line">LINE</option>
-                <option value="discord">Discord</option>
-                <option value="github">GitHub</option>
-                <option value="tiktok">TikTok</option>
-                <option value="youtube">YouTube</option>
-                <option value="">その他 (URL直接入力)</option>
-              </select>
-              <input class="ed-field" id="ed-url" type="text" inputmode="url" placeholder="https://example.com" autocomplete="off" spellcheck="false"/>
-              <p class="ed-hint">主要SNSはブランドカラーが自動適用され、その他のURLは追加順のカラーが決まります。</p>
-            </div>
-          </div>
-          <div id="ed-pkg">
-            <div class="ed-top">
-              <button class="ed-btn back" id="ed-pkg-back" type="button" aria-label="戻る">‹</button>
-              <span class="sp"></span>
-              <button class="ed-btn del" id="ed-pkg-del" type="button">消去</button>
-              <button class="ed-btn save" id="ed-pkg-save" type="button">保存</button>
-            </div>
-            <div class="ed-err" id="ed-pkg-err"></div>
-            <input class="ed-field f-name" id="ed-name" type="text" placeholder="パッケージ名（例: ハッカソン用）" autocomplete="off"/>
-            <div id="ed-list"></div>
-            <button id="ed-add" type="button">＋ 新しいリンクを追加</button>
+      <!-- 削除・未保存離脱 確認モーダル -->
+      <div id="action-confirm-modal" class="peer-confirm-modal" aria-hidden="true" role="dialog" aria-modal="true">
+        <div class="peer-confirm-card">
+          <div class="peer-confirm-kicker" id="action-confirm-kicker">確認</div>
+          <div class="peer-confirm-name" id="action-confirm-title">保存しますか？</div>
+          <div class="peer-confirm-sub" id="action-confirm-sub">編集中の内容が保存されていません。</div>
+          <div class="peer-confirm-actions">
+            <button type="button" id="action-confirm-cancel" class="peer-confirm-btn is-no">保存しない</button>
+            <button type="button" id="action-confirm-ok" class="peer-confirm-btn is-yes">保存する</button>
           </div>
         </div>
+      </div>
 
-        <div class="svg-overlay" id="wait-overlay">
-          <div class="wait-top-hint" id="wait-top-hint"></div>
-          <div class="wait-bottom-actions">
-            <button class="pill-action ghost" id="wait-cancel-btn" type="button">キャンセルして戻る</button>
+      <!-- 送信完了トースト -->
+      <div id="send-complete-toast" class="send-complete-toast">送信完了</div>
+
+      <!-- ミニトースト通知 -->
+      <div id="mini-toast" class="mini-toast" role="status" aria-live="polite"></div>
+
+      <!-- 受信待機用：下の枠線「〇」 -->
+      <div id="receive-empty-exclamation" class="receive-empty-exclamation" aria-hidden="true">
+        <div class="receive-exc-bar"></div>
+        <div class="receive-exc-dot"></div>
+      </div>
+
+      <!-- 受信ピース：上から降ってきて着地する一色の「！」 -->
+      <div id="receive-colored-exclamation" class="receive-colored-exclamation" aria-hidden="true">
+        <div class="receive-colored-bar"></div>
+        <div class="receive-colored-dot"></div>
+      </div>
+
+      <!-- 着地後に「！」から色が抜けて空間を一色で埋める液体レイヤー -->
+      <div id="receive-drain-stage" class="receive-drain-stage" aria-hidden="true">
+        <svg id="receive-drain-svg" viewBox="0 0 390 844">
+          <defs>
+            <mask id="drainOuterLiquidMask">
+              <path id="drain-outer-wave-path" d="M 0 900 L 390 900 L 390 900 L 0 900 Z" fill="#ffffff" />
+              <rect id="drain-mask-bar-hole" x="171" y="532" width="48" height="196" rx="3" fill="#000000" />
+              <circle id="drain-mask-dot-hole" cx="195" cy="775" r="24.5" fill="#000000" />
+            </mask>
+            <clipPath id="drainRemainingExcClip">
+              <path id="drain-remaining-exc-path" d="M 0 520 L 390 520 L 390 900 L 0 900 Z" />
+            </clipPath>
+          </defs>
+          <g clip-path="url(#drainRemainingExcClip)">
+            <rect id="drain-colored-bar-base" x="171" y="532" width="48" height="196" rx="3" fill="#1d9bf0" />
+            <circle id="drain-colored-dot-base" cx="195" cy="775" r="24.5" fill="#1d9bf0" />
+          </g>
+          <rect id="drain-liquid-rect" x="0" y="0" width="390" height="844" fill="#1d9bf0" mask="url(#drainOuterLiquidMask)" />
+        </svg>
+      </div>
+
+      <!-- 受信リンク一覧オーバーレイ（showReceivedLinks） -->
+      <div id="received-links-overlay" class="received-links-overlay" aria-hidden="true">
+        <div class="received-links-card">
+          <div class="received-links-header">
+            <span class="received-links-title">受信</span>
+            <span id="received-links-count" class="received-links-count">0件</span>
+          </div>
+          <div class="received-links-sub">履歴に保存されました ・ タップして確認後に開けます</div>
+          <div id="received-links-list" class="received-links-list"></div>
+          <div class="received-links-actions">
+            <button type="button" id="received-links-copy-all" class="received-links-copy-all-btn hidden">すべてコピー</button>
+            <button type="button" id="received-links-close" class="received-links-close-btn">ホームへ戻る</button>
           </div>
         </div>
+      </div>
 
-        <div class="svg-overlay" id="confirm-overlay">
-          <div class="cf-verify" id="cf-verify"></div>
-          <div class="cf-card" id="cf-card"></div>
-        </div>
-
-        <div class="svg-overlay" id="fly-overlay">
-          <div class="fly-top-group">
-            <div class="wait-top-hint">「i」を上へはじいて送信</div>
-            <button class="pill-action ghost" id="fly-cancel-btn" type="button">キャンセル</button>
+      <!-- 外部リンク起動確認モーダル（window.confirm 代替） -->
+      <div id="link-confirm-overlay" class="link-confirm-overlay" aria-hidden="true" role="dialog" aria-modal="true">
+        <div class="link-confirm-card">
+          <div class="link-confirm-kicker">外部リンクを開く</div>
+          <div id="link-confirm-label" class="link-confirm-label"></div>
+          <div id="link-confirm-domain" class="link-confirm-domain"></div>
+          <div id="link-confirm-url" class="link-confirm-url"></div>
+          <div class="link-confirm-actions">
+            <button type="button" id="link-confirm-cancel" class="link-confirm-btn">閉じる</button>
+            <button type="button" id="link-confirm-copy" class="link-confirm-btn">コピー</button>
+            <button type="button" id="link-confirm-open" class="link-confirm-btn is-primary">開く ↗</button>
           </div>
         </div>
+      </div>
 
-        <div class="svg-overlay" id="recv-overlay">
-          <div class="recv-header">
-            <div class="recv-title" id="recv-title">連絡先を受け取りました</div>
-            <div class="recv-sub" id="recv-sub">リンクをタップして確認後に開く ・ 液面をなぞると揺れます</div>
-          </div>
-          <div class="recv-list" id="recv-list"></div>
-          <div class="recv-footer">
-            <button class="recv-done-btn" id="recv-done-btn" type="button">ホームに戻る</button>
-          </div>
-        </div>
-
-        <div class="svg-overlay" id="fail-overlay">
-          <div class="fail-text" id="fail-text">検出失敗</div>
-          <div class="fail-sub">画面をタップして戻る</div>
-        </div>
-
-        <div id="onboard-overlay" role="dialog" aria-modal="true" aria-labelledby="onb-title">
-          <div class="onb-header">
-            <h2 class="onb-title" id="onb-title">よく使うSNSを選ぼう</h2>
-            <p class="onb-desc">2つ以上選ぶと、まとめて交換できる初期パッケージ「マイSNS」を自動で作成します。URLやIDは後からいつでも編集できます。</p>
-          </div>
-          <div class="onb-grid" id="onb-grid"></div>
-          <div class="onb-footer">
-            <div class="onb-status" id="onb-status">2つ以上選択してください</div>
-            <div class="onb-err" id="onb-err"></div>
-            <button class="onb-start-btn" id="onb-start-btn" type="button" disabled aria-disabled="true">はじめる（パッケージを作成）</button>
+      <!-- 初回SNSセットアップオーバーレイ -->
+      <div id="onboarding-overlay" class="onboarding-overlay" aria-hidden="true" role="dialog" aria-modal="true">
+        <div class="onboarding-card">
+          <div class="onboarding-kicker">WELCOME</div>
+          <div class="onboarding-title">よく使うSNSを選択</div>
+          <div class="onboarding-sub">2つ以上選ぶと「マイSNS」パッケージを自動作成します（URLはあとから編集できます）</div>
+          <div id="onboarding-grid" class="onboarding-grid"></div>
+          <div id="onboarding-status" class="onboarding-status">2つ以上選択してください</div>
+          <div id="onboarding-err" class="onboarding-err" role="alert"></div>
+          <div class="onboarding-actions">
+            <button type="button" id="onboarding-skip" class="onboarding-skip-btn">あとで設定する</button>
+            <button type="button" id="onboarding-start" class="onboarding-start-btn" disabled>はじめる</button>
           </div>
         </div>
+      </div>
 
-        <div id="history-modal" role="dialog" aria-modal="true" aria-labelledby="hm-title">
-          <div class="hm-panel">
-            <div class="hm-head">
-              <h3 class="hm-title" id="hm-title">受信履歴</h3>
-              <button class="hm-close" id="hm-close" type="button" aria-label="閉じる">×</button>
-            </div>
-            <div class="hm-search-wrap">
-              <input class="hm-search" id="hm-search" type="search" placeholder="ラベル・ドメイン・URLで検索..." autocomplete="off"/>
-              <div class="hm-meta" id="hm-meta"></div>
-            </div>
-            <div class="hm-scroll" id="hm-list"></div>
+      <!-- エラー表示オーバーレイ（showError） -->
+      <div id="error-overlay" class="error-overlay" aria-hidden="true" role="alertdialog">
+        <div class="error-overlay-card">
+          <div class="error-overlay-kicker">NOTICE</div>
+          <div id="error-overlay-msg" class="error-overlay-msg">エラーが発生しました</div>
+          <div class="error-overlay-actions">
+            <button type="button" id="error-overlay-retry" class="error-overlay-btn is-primary hidden">もう一度試す</button>
+            <button type="button" id="error-overlay-home" class="error-overlay-btn">戻る</button>
           </div>
         </div>
-
-        <div id="iab-banner" role="status">
-          <span class="iab-text">標準ブラウザ（Safari/Chrome）で開くとデータが引き継がれます</span>
-          <button class="iab-close" id="iab-close" type="button" aria-label="閉じる">×</button>
-        </div>
-
-        <div id="phone-toast"></div>
       </div>
     </div>
   `;
 
-  // Bind DOM refs
-  phoneEl = getById<HTMLDivElement>(root, 'phone');
-  stageRootEl = getById<HTMLDivElement>(root, 'stage-root');
-  svgEl = getById<SVGSVGElement>(root, 'svg');
-  homeEl = getById<HTMLDivElement>(root, 'home');
-  dialStageEl = getById<HTMLDivElement>(root, 'dial-stage');
-  dialWheelEl = getById<HTMLDivElement>(root, 'dial-wheel');
-  bottomCircleEl = getById<HTMLDivElement>(root, 'bottom-circle');
-  zoneEl = getById<HTMLDivElement>(root, 'bottom-swipe-zone');
-  pageDotEls = Array.from(root.querySelectorAll<HTMLElement>('.mode-tab'));
-  infoEl = getById<HTMLDivElement>(root, 'info');
-  infTitleEl = getById<HTMLDivElement>(root, 'inf-t');
-  infSubEl = getById<HTMLDivElement>(root, 'inf-sub');
-  pbarEl = getById<HTMLDivElement>(root, 'pbar');
-  plabEl = getById<HTMLSpanElement>(root, 'plab');
-  pdotEl = getById<HTMLDivElement>(root, 'pdot');
-  menuScrimEl = getById<HTMLDivElement>(root, 'menu-scrim');
-  menuSheetEl = getById<HTMLDivElement>(root, 'menu-sheet');
-  menuCloseTriggerEl = getById<HTMLButtonElement>(root, 'menu-close-trigger');
-  menuViewHistoryEl = getById<HTMLDivElement>(root, 'mn-view-history');
-  menuViewSettingsEl = getById<HTMLDivElement>(root, 'mn-view-settings');
-  menuScrollEl = getById<HTMLDivElement>(root, 'mn-scroll');
-  menuSettingsScrollEl = getById<HTMLDivElement>(root, 'mn-settings-scroll');
-  themeBtnEl = getById<HTMLButtonElement>(root, 'mn-theme-btn');
-  themeBtnLabelEl = getById<HTMLSpanElement>(root, 'mn-theme-label');
-  menuSettingsBtnEl = getById<HTMLButtonElement>(root, 'mn-settings-btn');
-  settingsThemeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('.st-theme-card'));
-  adminToggleInput = getById<HTMLInputElement>(root, 'st-admin-toggle');
-  settingsModeValEl = getById<HTMLSpanElement>(root, 'st-mode-val');
-  settingsDataCountEl = getById<HTMLSpanElement>(root, 'st-data-count');
-  settingsAdminOnlyEls = Array.from(root.querySelectorAll<HTMLElement>('.st-admin-only'));
+  // DOM 参照バインド
+  phoneFrame = appRoot.querySelector<HTMLDivElement>('.phone-frame')!;
+  dialStage = document.getElementById('dial-stage') as HTMLDivElement;
+  dialWheel = document.getElementById('dial-wheel') as HTMLDivElement;
+  detailBackdrop = document.getElementById('detail-backdrop') as HTMLDivElement;
+  bottomCircle = document.getElementById('bottom-circle') as HTMLDivElement;
+  domeCloseHint = document.getElementById('dome-close-hint') as HTMLButtonElement;
+  bottomSwipeZone = document.getElementById('bottom-swipe-zone') as HTMLDivElement;
+  exclamationHitZone = document.getElementById('exclamation-hit-zone') as HTMLDivElement;
+  swipeUpCue = document.getElementById('swipe-up-cue') as HTMLDivElement;
+  modeSwitchBtns = appRoot.querySelectorAll<HTMLButtonElement>('.mode-switch-btn');
+  centerTitle = document.getElementById('center-title') as HTMLDivElement;
+  domeMenuViews = appRoot.querySelectorAll<HTMLDivElement>('.dome-menu-view');
+  adminToggleBtn = document.getElementById('admin-toggle-btn') as HTMLButtonElement;
+  adminStateBadge = document.getElementById('admin-state-badge') as HTMLSpanElement;
+  baseBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-base]');
+  colorBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-color]');
+  historyTabBtns = appRoot.querySelectorAll<HTMLButtonElement>('[data-history-tab]');
+  domeHistoryList = document.getElementById('dome-history-list') as HTMLDivElement;
+  domeSettingsMeta = document.getElementById('dome-settings-meta') as HTMLDivElement;
+  settingsSoundBtn = document.getElementById('settings-sound-btn') as HTMLButtonElement;
+  stageHintText = document.getElementById('stage-hint-text') as HTMLDivElement;
+  waitingPeerCancelBtn = document.getElementById('waiting-peer-cancel') as HTMLButtonElement;
+  inAppBannerEl = document.getElementById('in-app-banner') as HTMLDivElement;
 
-  editEl = getById<HTMLDivElement>(root, 'edit');
-  edCardEl = getById<HTMLDivElement>(root, 'ed-card');
-  edPkgEl = getById<HTMLDivElement>(root, 'ed-pkg');
-  edTitleInput = getById<HTMLInputElement>(root, 'ed-title');
-  edTypeSelect = getById<HTMLSelectElement>(root, 'ed-type');
-  edServiceSelect = getById<HTMLSelectElement>(root, 'ed-service');
-  edUrlInput = getById<HTMLInputElement>(root, 'ed-url');
-  edCardDelBtn = getById<HTMLButtonElement>(root, 'ed-card-del');
-  edCardErrEl = getById<HTMLDivElement>(root, 'ed-card-err');
-  edPkgNameInput = getById<HTMLInputElement>(root, 'ed-name');
-  edPkgListEl = getById<HTMLDivElement>(root, 'ed-list');
-  edPkgDelBtn = getById<HTMLButtonElement>(root, 'ed-pkg-del');
-  edPkgErrEl = getById<HTMLDivElement>(root, 'ed-pkg-err');
+  peerConfirmModal = document.getElementById('peer-confirm-modal') as HTMLDivElement;
+  peerConfirmKicker = document.getElementById('peer-confirm-kicker') as HTMLDivElement;
+  peerConfirmAvatar = document.getElementById('peer-confirm-avatar') as HTMLDivElement;
+  peerConfirmCode = document.getElementById('peer-confirm-code') as HTMLDivElement;
+  peerConfirmSub = document.getElementById('peer-confirm-sub') as HTMLDivElement;
+  peerConfirmList = document.getElementById('peer-confirm-list') as HTMLDivElement;
+  peerConfirmYesBtn = document.getElementById('peer-confirm-yes') as HTMLButtonElement;
+  peerConfirmNoBtn = document.getElementById('peer-confirm-no') as HTMLButtonElement;
+  actionConfirmModal = document.getElementById('action-confirm-modal') as HTMLDivElement;
+  actionConfirmKicker = document.getElementById('action-confirm-kicker') as HTMLDivElement;
+  actionConfirmTitle = document.getElementById('action-confirm-title') as HTMLDivElement;
+  actionConfirmSub = document.getElementById('action-confirm-sub') as HTMLDivElement;
+  actionConfirmCancelBtn = document.getElementById('action-confirm-cancel') as HTMLButtonElement;
+  actionConfirmOkBtn = document.getElementById('action-confirm-ok') as HTMLButtonElement;
+  sendCompleteToast = document.getElementById('send-complete-toast') as HTMLDivElement;
+  miniToast = document.getElementById('mini-toast') as HTMLDivElement;
 
-  waitOverlayEl = getById<HTMLDivElement>(root, 'wait-overlay');
-  waitTopHintEl = getById<HTMLDivElement>(root, 'wait-top-hint');
-  confirmOverlayEl = getById<HTMLDivElement>(root, 'confirm-overlay');
-  cfVerifyEl = getById<HTMLDivElement>(root, 'cf-verify');
-  cfCardEl = getById<HTMLDivElement>(root, 'cf-card');
-  flyOverlayEl = getById<HTMLDivElement>(root, 'fly-overlay');
-  recvOverlayEl = getById<HTMLDivElement>(root, 'recv-overlay');
-  recvTitleEl = getById<HTMLDivElement>(root, 'recv-title');
-  recvSubEl = getById<HTMLDivElement>(root, 'recv-sub');
-  recvListEl = getById<HTMLDivElement>(root, 'recv-list');
-  failOverlayEl = getById<HTMLDivElement>(root, 'fail-overlay');
-  failTextEl = getById<HTMLDivElement>(root, 'fail-text');
-  onboardOverlayEl = getById<HTMLDivElement>(root, 'onboard-overlay');
-  onboardGridEl = getById<HTMLDivElement>(root, 'onb-grid');
-  onboardStatusEl = getById<HTMLDivElement>(root, 'onb-status');
-  onboardErrEl = getById<HTMLDivElement>(root, 'onb-err');
-  onboardStartBtn = getById<HTMLButtonElement>(root, 'onb-start-btn');
-  historyModalEl = getById<HTMLDivElement>(root, 'history-modal');
-  historyModalTitleEl = getById<HTMLHeadingElement>(root, 'hm-title');
-  historySearchInput = getById<HTMLInputElement>(root, 'hm-search');
-  historyModalMetaEl = getById<HTMLDivElement>(root, 'hm-meta');
-  historyModalListEl = getById<HTMLDivElement>(root, 'hm-list');
-  iabBannerEl = getById<HTMLDivElement>(root, 'iab-banner');
-  phoneToastEl = getById<HTMLDivElement>(root, 'phone-toast');
+  receiveEmptyExcEl = document.getElementById('receive-empty-exclamation') as HTMLDivElement;
+  receiveExcDotEl = receiveEmptyExcEl.querySelector<HTMLDivElement>('.receive-exc-dot')!;
+  receiveColoredExcEl = document.getElementById('receive-colored-exclamation') as HTMLDivElement;
+  receiveDrainStage = document.getElementById('receive-drain-stage') as HTMLDivElement;
+  receiveDrainSvg = document.getElementById('receive-drain-svg') as unknown as SVGSVGElement;
+  drainLiquidRect = document.getElementById('drain-liquid-rect') as unknown as SVGRectElement;
+  drainOuterWavePath = document.getElementById('drain-outer-wave-path') as unknown as SVGPathElement;
+  drainRemainingExcPath = document.getElementById('drain-remaining-exc-path') as unknown as SVGPathElement;
 
-  sWaitWg = getById<SVGGElement>(svgEl, 'wg');
-  sWaitWgr = getById<SVGGElement>(svgEl, 'wgr');
-  sWaitArcg = getById<SVGGElement>(svgEl, 'arcg');
-  sWaitLkc = getById<SVGGElement>(svgEl, 'lkc');
-  sWaitLkr = getById<SVGCircleElement>(svgEl, 'lkr');
-  sWaitRipEls = Array.from(getById<SVGGElement>(svgEl, 'rip').children) as SVGElement[];
-  sFlyFi = getById<SVGGElement>(svgEl, 'fi');
-  sFlyFh = getById<SVGGElement>(svgEl, 'fh');
-  sFlyFt1 = getById<SVGRectElement>(svgEl, 'ft1');
-  sFlyFt2 = getById<SVGRectElement>(svgEl, 'ft2');
-  sFailStem = getById<SVGGElement>(svgEl, 'fail-stem');
-  sFailDot = getById<SVGGElement>(svgEl, 'fail-dot');
-  sConfirmTitle = getById<SVGTextElement>(svgEl, 'cf-title');
-  sConfirmEmoji = getById<SVGTextElement>(svgEl, 'cf-emoji');
-  sConfirmCode = getById<SVGTextElement>(svgEl, 'cf-code');
-  sConfirmYes = getById<SVGGElement>(svgEl, 'b-yes');
-  sConfirmNo = getById<SVGGElement>(svgEl, 'b-no');
-  sRecvRg = getById<SVGGElement>(svgEl, 'rg');
-  sRecvRgw = getById<SVGGElement>(svgEl, 'rgw');
-  sRecvWl1 = getById<SVGPathElement>(svgEl, 'wl1');
-  sRecvWl2 = getById<SVGPathElement>(svgEl, 'wl2');
-  sRecvWl3 = getById<SVGPathElement>(svgEl, 'wl3');
-  sRecvWc1 = getById<SVGPathElement>(svgEl, 'wc1');
-  sRecvWc3 = getById<SVGPathElement>(svgEl, 'wc3');
-  sRecvBubEls = Array.from(getById<SVGGElement>(svgEl, 'bub').children) as SVGCircleElement[];
+  receivedLinksOverlay = document.getElementById('received-links-overlay') as HTMLDivElement;
+  receivedLinksCountEl = document.getElementById('received-links-count') as HTMLSpanElement;
+  receivedLinksListEl = document.getElementById('received-links-list') as HTMLDivElement;
+  receivedLinksCopyAllBtn = document.getElementById('received-links-copy-all') as HTMLButtonElement;
+  receivedLinksCloseBtn = document.getElementById('received-links-close') as HTMLButtonElement;
 
-  sRecvRg.setAttribute('transform', `translate(${GX} ${FLOOR})`);
-  sRecvRgw.setAttribute('transform', `translate(${GX} ${FLOOR})`);
+  linkConfirmOverlay = document.getElementById('link-confirm-overlay') as HTMLDivElement;
+  linkConfirmLabelEl = document.getElementById('link-confirm-label') as HTMLDivElement;
+  linkConfirmDomainEl = document.getElementById('link-confirm-domain') as HTMLDivElement;
+  linkConfirmUrlEl = document.getElementById('link-confirm-url') as HTMLDivElement;
+  linkConfirmOpenBtn = document.getElementById('link-confirm-open') as HTMLButtonElement;
+  linkConfirmCopyBtn = document.getElementById('link-confirm-copy') as HTMLButtonElement;
+  linkConfirmCancelBtn = document.getElementById('link-confirm-cancel') as HTMLButtonElement;
 
-  BS.length = 0;
-  for (let z = 0; z < sRecvBubEls.length; z += 1) {
-    BS.push({
-      x: 20 + Math.random() * 320,
-      y: 900,
-      r: 3 + Math.random() * 6,
-      vy: 0,
-      ph: Math.random() * 6,
-    });
+  onboardingOverlay = document.getElementById('onboarding-overlay') as HTMLDivElement;
+  onboardingGridEl = document.getElementById('onboarding-grid') as HTMLDivElement;
+  onboardingStatusEl = document.getElementById('onboarding-status') as HTMLDivElement;
+  onboardingErrEl = document.getElementById('onboarding-err') as HTMLDivElement;
+  onboardingStartBtn = document.getElementById('onboarding-start') as HTMLButtonElement;
+  onboardingSkipBtn = document.getElementById('onboarding-skip') as HTMLButtonElement;
+
+  errorOverlay = document.getElementById('error-overlay') as HTMLDivElement;
+  errorOverlayMsg = document.getElementById('error-overlay-msg') as HTMLDivElement;
+  errorOverlayRetryBtn = document.getElementById('error-overlay-retry') as HTMLButtonElement;
+  errorOverlayHomeBtn = document.getElementById('error-overlay-home') as HTMLButtonElement;
+
+  attachEventListeners();
+  applyThemeAndAdminState();
+  buildWheelCards(currentModeIndex);
+  renderAllCards(1);
+  updateCenterTitle(true);
+  renderHistoryView();
+  updateSettingsMeta();
+  updateStageHint();
+
+  if (isInAppBrowser()) {
+    inAppBannerEl.classList.add('show');
   }
 
-  // Instantiate springs (exact parameters from ｖ２.html)
-  infoSp = new Sp(1, 260, 22, drawInfo);
-  infoVis = new Sp(1, 300, 26, drawInfo);
-  dep = new Sp(1, 300, 24, applyDeploy);
-  dnSp = new Sp(1, 240, 19, drawDn, 0.004);
-  pullP = new Sp(0, 170, 12, drawPull, 0.05);
-  dotS = new Sp(0, 320, 15, drawPull);
-  cmp = new Sp(0, 230, 19, drawPull);
-  menuSp = new Sp(0, 230, 24, drawMenu, 0.002);
-  posSp = new Sp(0, 120, 15, (x) => updateWheel(x), 0.01);
-  edSp = new Sp(0, 220, 22, (x) => {
-    editEl.style.transform = `translateY(${((1 - x) * 60).toFixed(1)}px)`;
-  });
-  wgs = new Sp(1, 300, 14, applyWait);
-  arcS = new Sp(1, 200, 18, applyWait);
-  angSp = new Sp(
-    0,
-    110,
-    11,
-    (x, v) => {
-      W.ang = x;
-      applyWait();
-      if (settleCb && Math.abs(x - angSp.t) < 2 && Math.abs(v) < 40) {
-        const cb = settleCb;
-        settleCb = null;
-        cb();
-      }
-    },
-    0.1,
-  );
-  failStemSp = new Sp(0, 210, 9, () => applyFailVisual(), 0.05);
-  failDotSq = new Sp(1, 420, 14, () => applyFailVisual(), 0.004);
-  yesP = new Sp(1, 420, 24, (x) => {
-    sConfirmYes.style.transform = `scale(${x.toFixed(3)})`;
-  });
-  noP = new Sp(1, 420, 24, (x) => {
-    sConfirmNo.style.transform = `scale(${x.toFixed(3)})`;
-  });
-  LY = [
-    new Sp(840, 30, 5.2, null, 0.05),
-    new Sp(930, 23, 4.8, null, 0.05),
-    new Sp(1025, 18, 4.5, null, 0.05),
-  ];
+  mounted = true;
 
-  // Bind generic SVG entrance springs (`[data-e]`)
-  svgEl.querySelectorAll<AnimatedSvgEl>('[data-e]').forEach((el) => {
-    const pop = el.getAttribute('data-e') === 'pop';
-    const sp = new Sp(0, pop ? 240 : 150, pop ? 14 : 19, (x) => {
-      if (pop) {
-        el.style.transform = `scale(${Math.max(0, 0.25 + 0.75 * x).toFixed(3)})`;
+  if (pendingRestoredToast) {
+    markOnboarded();
+    showMiniToast(pendingRestoredToast, 3200);
+    pendingRestoredToast = null;
+  } else if (!isOnboarded() && isOnlyDefaultSampleItems()) {
+    openOnboarding();
+  }
+}
+
+function attachEventListeners(): void {
+  // 1. 詳細展開カードの外側タップ & 下スワイプ戻し
+  let detailPointerId: number | null = null;
+  let isDetailSwiping = false;
+  let detailSwipeStartX = 0;
+  let detailSwipeStartY = 0;
+  let detailSwipeDeltaY = 0;
+
+  detailBackdrop.addEventListener('pointerdown', (e) => {
+    if (detailPointerId !== null) return;
+    if (!isDetailOpen || isTransitioning || isActionConfirmOpen) return;
+    const card = cardElements[expandedCardIndex];
+    if (!card) return;
+
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('input, textarea, button, label')) {
+      return;
+    }
+
+    const rect = card.getBoundingClientRect();
+    const isInsideCard =
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
+
+    if (!isInsideCard) {
+      requestCloseDetailWithGuard(0);
+      return;
+    }
+
+    if (isDetailEditing) return;
+
+    detailPointerId = e.pointerId;
+    isDetailSwiping = true;
+    detailSwipeStartX = e.clientX;
+    detailSwipeStartY = e.clientY;
+    detailSwipeDeltaY = 0;
+    detailBackdrop.setPointerCapture(e.pointerId);
+  });
+
+  detailBackdrop.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== detailPointerId) return;
+    if (!isDetailSwiping || !isDetailOpen || isTransitioning) return;
+    const dx = e.clientX - detailSwipeStartX;
+    const dy = e.clientY - detailSwipeStartY;
+    detailSwipeDeltaY = dy;
+
+    const downPull = Math.max(0, dy);
+    if (downPull > 0 && Math.abs(dy) >= Math.abs(dx) * 0.8) {
+      const card = cardElements[expandedCardIndex];
+      if (card) {
+        const followY = Math.min(72, downPull * 0.55);
+        renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], followY);
+      }
+    }
+  });
+
+  function handleDetailSwipeEnd(e: PointerEvent): void {
+    if (e.pointerId !== detailPointerId) return;
+    detailPointerId = null;
+    if (!isDetailSwiping) return;
+    isDetailSwiping = false;
+    if (detailBackdrop.hasPointerCapture(e.pointerId)) {
+      detailBackdrop.releasePointerCapture(e.pointerId);
+    }
+
+    if (detailSwipeDeltaY >= 45) {
+      const currentFollowY = Math.min(72, Math.max(0, detailSwipeDeltaY) * 0.55);
+      requestCloseDetailWithGuard(currentFollowY);
+    } else {
+      const card = cardElements[expandedCardIndex];
+      if (card) {
+        renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], 0);
+      }
+    }
+  }
+
+  detailBackdrop.addEventListener('pointerup', handleDetailSwipeEnd);
+  detailBackdrop.addEventListener('pointercancel', handleDetailSwipeEnd);
+
+  // 2. 着地後の「！」（Step 1）および回転後の「i」（Step 2）の統合ポインター操作
+  let excPointerId: number | null = null;
+  let excActiveStep: 1 | 2 | null = null;
+  let excStartY = 0;
+  let excDeltaY = 0;
+
+  exclamationHitZone.addEventListener('pointerdown', (e) => {
+    if (excPointerId !== null || isTransitioning) return;
+
+    if (isSendingStep1) {
+      excPointerId = e.pointerId;
+      excActiveStep = 1;
+      excStartY = e.clientY;
+      excDeltaY = 0;
+      currentExcLiftY = TARGET_LANDED_LIFT_Y;
+
+      const heroCard = cardElements[activeCenterIndex];
+      if (heroCard) {
+        renderExclamationPose(heroCard, 1, currentExcLiftY, modes[currentModeIndex]);
+      }
+      bottomCircle.classList.remove('attached');
+      bottomCircle.classList.add('pulling');
+      exclamationHitZone.setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (isSendingStep2) {
+      excPointerId = e.pointerId;
+      excActiveStep = 2;
+      isLaunchingI = true;
+      excStartY = e.clientY;
+      excDeltaY = 0;
+      exclamationHitZone.setPointerCapture(e.pointerId);
+    }
+  });
+
+  exclamationHitZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== excPointerId || isTransitioning) return;
+    excDeltaY = e.clientY - excStartY;
+    const heroCard = cardElements[activeCenterIndex];
+
+    if (excActiveStep === 1 && isSendingStep1) {
+      const downPull = Math.max(0, excDeltaY);
+      if (heroCard) {
+        const dragFollow = Math.min(28, downPull * 0.45);
+        currentExcLiftY = TARGET_LANDED_LIFT_Y + dragFollow;
+        renderExclamationPose(heroCard, 1, currentExcLiftY, modes[currentModeIndex]);
+      }
+      return;
+    }
+
+    if (excActiveStep === 2 && isSendingStep2 && isLaunchingI) {
+      if (Math.abs(excDeltaY) > 6) {
+        swipeUpCue.classList.remove('show');
+      }
+      if (excDeltaY < 0) {
+        const upDist = Math.min(260, -excDeltaY * 0.95);
+        renderRotatedIPose(heroCard, 180, upDist, modes[currentModeIndex]);
       } else {
-        el.style.transform = `translateY(${((1 - x) * 44).toFixed(2)}px)`;
+        const downDist = -Math.min(36, excDeltaY * 0.45);
+        renderRotatedIPose(heroCard, 180, downDist, modes[currentModeIndex]);
       }
-      el.style.opacity = String(clamp(x * 1.8, 0, 1));
-    });
-    el._sp = sp;
-    el._d = Number(el.getAttribute('data-d')) || 0;
-    sp.set(0);
+    }
   });
 
-  /* ---------- Dial Stage Pointer Listeners ---------- */
-  dialStageEl.addEventListener('pointerdown', (e) => {
-    if (isTransitioning || !isHomeInteractive()) {
+  function handleExclamationPointerEnd(e: PointerEvent): void {
+    if (e.pointerId !== excPointerId) return;
+    const finishedStep = excActiveStep;
+    excPointerId = null;
+    excActiveStep = null;
+
+    if (exclamationHitZone.hasPointerCapture(e.pointerId)) {
+      exclamationHitZone.releasePointerCapture(e.pointerId);
+    }
+
+    if (finishedStep === 1) {
+      if (excDeltaY >= 35) {
+        resetFromSendingStep1(true);
+        return;
+      }
+
+      currentExcLiftY = TARGET_LANDED_LIFT_Y;
+      clearPullCircleInlineStyles();
+      bottomCircle.classList.remove('pulling');
+      bottomCircle.classList.add('attached');
+      const heroCard = cardElements[activeCenterIndex];
+      if (heroCard) {
+        heroCard.classList.add('hero-resetting');
+        renderExclamationPose(heroCard, 1, TARGET_LANDED_LIFT_Y, modes[currentModeIndex]);
+        window.setTimeout(() => heroCard.classList.remove('hero-resetting'), 350);
+      }
+
+      // スワイプせずにタップした場合 → 本物の同時押しマッチングイベントを発火
+      if (Math.abs(excDeltaY) < 12 && !isPeerConfirmOpen && !isErrorOverlayOpen) {
+        phoneFrame.classList.add('is-connecting');
+        playClickTick(1260);
+        const fired = manualTapTrigger ? manualTapTrigger() : false;
+        if (!fired) {
+          // 待機完了直前だった場合は少し待って再試行
+          window.setTimeout(() => {
+            if (isSendingStep1 && !isPeerConfirmOpen) {
+              manualTapTrigger?.();
+            }
+          }, 260);
+        }
+      }
+      return;
+    }
+
+    if (finishedStep === 2) {
+      if (!isLaunchingI) return;
+      isLaunchingI = false;
+      const heroCard = cardElements[activeCenterIndex];
+      const mode = modes[currentModeIndex];
+
+      if (excDeltaY <= -55) {
+        const currentUp = Math.min(260, -excDeltaY * 0.95);
+        launchIUpwardAndComplete(currentUp);
+        return;
+      }
+
+      if (excDeltaY >= 45) {
+        cancelFromSendingStep2(true);
+        return;
+      }
+
+      const startOffset =
+        excDeltaY < 0 ? Math.min(260, -excDeltaY * 0.95) : -Math.min(36, excDeltaY * 0.45);
+      const springDur = 240;
+      const springStart = performance.now();
+
+      function springBackI(now: number): void {
+        const t = Math.min(1, (now - springStart) / springDur);
+        const easeOut = 1 - Math.pow(1 - t, 3);
+        renderRotatedIPose(heroCard, 180, startOffset * (1 - easeOut), mode);
+        if (t < 1) {
+          requestAnimationFrame(springBackI);
+        } else if (isSendingStep2) {
+          swipeUpCue.classList.add('show');
+        }
+      }
+      requestAnimationFrame(springBackI);
+    }
+  }
+
+  exclamationHitZone.addEventListener('pointerup', handleExclamationPointerEnd);
+  exclamationHitZone.addEventListener('pointercancel', handleExclamationPointerEnd);
+
+  // 3. ダイヤルステージ操作（左右回転・上引っ張り・下スワイプ受信待機・カードタップ）
+  let dialPointerId: number | null = null;
+  let pointerDownTargetCard: HTMLDivElement | null = null;
+
+  dialStage.addEventListener('dragstart', (e) => e.preventDefault());
+
+  dialStage.addEventListener('pointerdown', (e) => {
+    if (dialPointerId !== null) return;
+    if (
+      isTransitioning ||
+      isSendingStep1 ||
+      isSendingStep2 ||
+      isDetailOpen ||
+      isPeerConfirmOpen ||
+      isActionConfirmOpen ||
+      isReceivedOverlayOpen ||
+      isLinkConfirmOpen ||
+      isOnboardingOpen ||
+      isWaitingPeer ||
+      isErrorOverlayOpen
+    ) {
+      return;
+    }
+    if (isMenuOpen) {
+      closeMenu();
       return;
     }
     if (snapAnimId !== null) {
       cancelAnimationFrame(snapAnimId);
       snapAnimId = null;
     }
-    posSp.on = false;
-    rotS = [];
-    isDragging = true;
-    gesture = '';
+
+    dialPointerId = e.pointerId;
+    const targetEl = e.target as HTMLElement | null;
+    pointerDownTargetCard = targetEl ? (targetEl.closest('.card-item') as HTMLDivElement | null) : null;
+    dragAxis = null;
     startX = e.clientX;
     startY = e.clientY;
     startPos = currentPos;
-    const targetEl = e.target instanceof Element ? e.target : null;
-    const card = targetEl?.closest<HTMLElement>('.card-item') ?? null;
-    downCard = card;
-    onSel =
-      Boolean(card) &&
-      card === cardElements[selIdx()] &&
-      Math.abs(currentPos - Math.round(currentPos)) < 0.12;
-    try {
-      dialStageEl.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
+    pullProgress = 0;
+    emptyPullProgress = 0;
+    liftOffsetY = 0;
+    lastMoveX = e.clientX;
+    lastMoveTime = performance.now();
+    velocity = 0;
+    dialStage.setPointerCapture(e.pointerId);
   });
 
-  dialStageEl.addEventListener('pointermove', (e) => {
-    if (!isDragging || isTransitioning) {
-      return;
-    }
-    const dx = (e.clientX - startX) / HS;
-    const dy = (e.clientY - startY) / HS;
-    if (!gesture) {
-      if (Math.hypot(dx, dy) < 7) {
-        return;
-      }
-      if (onSel && dy < 0 && Math.abs(dy) > Math.abs(dx)) {
-        gesture = 'pull';
-      } else if (onSel && dy > 0 && dy > Math.abs(dx)) {
-        gesture = 'down';
-      } else {
-        gesture = 'rotate';
-      }
-      if (gesture === 'down') {
-        updateWheel(Math.round(currentPos));
-        dnSp.on = false;
-        dnSp.set(1);
-      }
-      if (gesture === 'pull') {
-        updateWheel(Math.round(currentPos));
-        beginPull();
-        pullDrag = {
-          y0: e.clientY,
-          yPrev: e.clientY,
-          tPrev: performance.now(),
-          v: 0,
-          dot: false,
-          far: false,
-        };
-        pullP.on = false;
-        pullP.done = null;
-      }
-    }
-    if (gesture === 'down') {
-      dnDy = dy;
-      dnSp.x = 1 - clamp(dy / 120, 0, 1);
-      dnSp.v = 0;
-      drawDn();
-      return;
-    }
-    if (gesture === 'pull' && pullDrag) {
-      const now = performance.now();
-      const dtm = Math.max(1, now - pullDrag.tPrev) / 1000;
-      pullDrag.v = pullDrag.v * 0.6 + (((pullDrag.yPrev - e.clientY) / HS) / dtm) * 0.4;
-      pullDrag.yPrev = e.clientY;
-      pullDrag.tPrev = now;
-      const raw = clamp((pullDrag.y0 - e.clientY) / HS, 0, 340);
-      pullP.x = raw <= PMAX ? raw : PMAX + (raw - PMAX) * (pkgMode() ? 0.08 : 0.2);
-      pullP.v = 0;
-      const far = pullP.x >= 70;
-      const dtFlag = pullP.x >= 130;
-      if (far !== pullDrag.far) {
-        pullDrag.far = far;
-        dep.go(far ? 0 : 1);
-      }
-      if (!pkgMode() && dtFlag !== pullDrag.dot) {
-        pullDrag.dot = dtFlag;
-        dotS.go(dtFlag ? 1 : 0);
-      }
-      drawPull();
-      return;
-    }
-    const sw = modes[currentModeIndex]!.slotWidth;
-    const rawPos = startPos + dx / sw;
-    const nearest = Math.round(rawPos);
-    const offset = rawPos - nearest;
-    rotS.push({ t: performance.now(), p: rawPos });
-    if (rotS.length > 8) {
-      rotS.shift();
-    }
-    updateWheel(nearest + offset * 0.72);
-  });
+  dialStage.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== dialPointerId) return;
+    if (isTransitioning || isMenuOpen || isSendingStep1 || isSendingStep2 || isDetailOpen) return;
 
-  function handleDialUp(e: PointerEvent, cancel: boolean): void {
-    if (!isDragging) {
-      return;
-    }
-    isDragging = false;
-    try {
-      dialStageEl.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    if (gesture === 'down') {
-      if (!cancel && dnDy > 70) {
-        const d0 = dnSp.x;
-        dnSp.on = false;
-        switchModeWithWave(currentModeIndex === 0 ? 1 : 0, d0);
-      } else {
-        dnSp.go(1);
-      }
-      return;
-    }
-    if (gesture === 'pull' && pullDrag) {
-      const pd = pullDrag;
-      pullDrag = null;
-      const v = pd.v * 0.6;
-      if (!cancel && (pullP.x >= 80 || (pullP.x > 35 && pd.v > 500))) {
-        commitPull(-v);
-      } else {
-        dotS.go(0);
-        dep.go(1);
-        pullP.done = endPullVisual;
-        pullP.go(0, -v);
-      }
-      return;
-    }
-    if (!gesture && !cancel && downCard?.dataset.i !== undefined) {
-      const ti = Number(downCard.dataset.i);
-      const tappedEntry = modes[currentModeIndex]?.items[ti];
-      // 中央のカードまたは「+」カードはシングルタップで即座に編集／新規作成を開く（380ms待機なし）
-      if (ti === selIdx() || tappedEntry?.kind === 'plus') {
-        playClickTick(1080);
-        snapToNearest();
-        openEdit({ modeIndex: currentModeIndex, itemIndex: ti });
-        return;
-      }
-      // 左右のカードはタップで中央へ回転（その後1タップで編集可能）
-      const n = cardElements.length;
-      const relT = Math.round(wrapSlot(ti + currentPos, n));
-      posSp.on = true;
-      posSp.x = currentPos;
-      posSp.v = 0;
-      posSp.go(Math.round(currentPos) - relT);
-      return;
-    }
-    if (gesture === 'rotate' && !cancel && rotS.length > 1) {
-      const a = rotS[0]!;
-      const b = rotS[rotS.length - 1]!;
-      const tn = performance.now();
-      const dtv = (b.t - a.t) / 1000;
-      if (dtv > 0 && tn - b.t < 90) {
-        const vv = clamp((b.p - a.p) / dtv, -16, 16);
-        if (Math.abs(vv) > 1.6) {
-          flingDial(vv);
-          return;
+    const deltaX = e.clientX - startX;
+    const deltaY = e.clientY - startY;
+
+    if (isEmptySpaceMode) {
+      if (!dragAxis) {
+        if (Math.hypot(deltaX, deltaY) < 8) return;
+        if (deltaY < -Math.abs(deltaX) * 1.15) {
+          dragAxis = 'empty-return-up';
         }
       }
+      return;
     }
-    snapToNearest();
+
+    if (!dragAxis) {
+      if (Math.hypot(deltaX, deltaY) < 8) return;
+
+      const centerIdx = getCenterCardIndex();
+      const centerItem = getItemForSlot(currentModeIndex, centerIdx);
+      const isStoppedAtCenter = Math.abs(currentPos - Math.round(currentPos)) < 0.15;
+      const canPullToSend = Boolean(
+        centerItem &&
+          !centerItem.isAddCard &&
+          (currentModeIndex === 0 || (centerItem.accountIds?.length ?? 0) > 0),
+      );
+
+      if (deltaY < -Math.abs(deltaX) * 1.15 && isStoppedAtCenter && canPullToSend) {
+        // 上スワイプ → 通常カード・中身ありパッケージを送信待機（「！」引き上げ）へ
+        dragAxis = 'vertical';
+        activeCenterIndex = centerIdx;
+        currentPos = Math.round(currentPos);
+        bottomCircle.classList.add('pulling');
+      } else if (deltaY > Math.abs(deltaX) * 1.15) {
+        // 下スワイプ → 受信専用空間へもちっと収納
+        dragAxis = 'vertical-down';
+        const snapped = Math.round(currentPos);
+        currentPos = snapped;
+        modes[currentModeIndex].savedPos = snapped;
+        lastDetent = snapped;
+        bottomSwipeZone.classList.add('hidden');
+      } else {
+        dragAxis = 'horizontal';
+      }
+    }
+
+    if (dragAxis === 'vertical') {
+      const rawUp = Math.max(0, -deltaY);
+
+      if (rawUp <= PULL_THRESHOLD) {
+        pullProgress = rawUp / PULL_THRESHOLD;
+        liftOffsetY = 0;
+      } else {
+        pullProgress = 1;
+        const extraUp = rawUp - PULL_THRESHOLD;
+        const maxLift = Math.max(260, phoneFrame.clientHeight - 390);
+        liftOffsetY = -Math.min(maxLift, extraUp * 0.92);
+      }
+
+      const othersDeploy = Math.max(0, 1 - pullProgress * 0.85);
+      renderAllCards(1, othersDeploy);
+      return;
+    }
+
+    if (dragAxis === 'vertical-down') {
+      const rawDown = Math.max(0, deltaY);
+      emptyPullProgress = Math.min(1, rawDown / (PULL_THRESHOLD * 1.1));
+      renderHomeMochiRetract(emptyPullProgress);
+      return;
+    }
+
+    // 横スワイプ（ダイヤル回転）
+    const now = performance.now();
+    const slotWidth = modes[currentModeIndex].slotWidth;
+    const dt = now - lastMoveTime;
+    if (dt > 0) {
+      const stepDelta = (e.clientX - lastMoveX) / slotWidth;
+      const instantVel = (stepDelta / dt) * 16.67;
+      velocity = velocity * 0.35 + instantVel * 0.65;
+    }
+    lastMoveX = e.clientX;
+    lastMoveTime = now;
+
+    const rawPos = startPos + deltaX / slotWidth;
+    const boundedRaw = applyRubberBandPos(rawPos, cardElements.length);
+    const nearest = Math.round(boundedRaw);
+    const offset = boundedRaw - nearest;
+    const detentedPos = nearest + offset * 0.78;
+    updateWheel(detentedPos);
+  });
+
+  function handleStagePointerEnd(e: PointerEvent): void {
+    if (e.pointerId !== dialPointerId) return;
+    dialPointerId = null;
+
+    if (dialStage.hasPointerCapture(e.pointerId)) {
+      dialStage.releasePointerCapture(e.pointerId);
+    }
+
+    const tappedCard = pointerDownTargetCard;
+    pointerDownTargetCard = null;
+    const deltaY = e.clientY - startY;
+    startX = 0;
+    startY = 0;
+
+    if (isEmptySpaceMode) {
+      const finishedEmptyAxis = dragAxis;
+      dragAxis = null;
+      if (finishedEmptyAxis === 'empty-return-up' && deltaY <= -45) {
+        returnFromEmptySpaceToHome(true);
+      }
+      return;
+    }
+
+    if (dragAxis === 'vertical') {
+      dragAxis = null;
+      if (pullProgress >= 0.85) {
+        const heroItem = getItemForSlot(currentModeIndex, activeCenterIndex);
+        const isReceiveOnly = Boolean(
+          !heroItem || heroItem.isAddCard || (currentModeIndex === 1 && (heroItem.accountIds?.length ?? 0) === 0),
+        );
+        dropAndLandAtBottom(activeCenterIndex, isReceiveOnly);
+        startBackendStandbyForCard(activeCenterIndex);
+      } else {
+        springBackPulledCard();
+      }
+      return;
+    }
+
+    if (dragAxis === 'vertical-down') {
+      dragAxis = null;
+      if (emptyPullProgress >= 0.72) {
+        completePullDownToEmptySpace();
+      } else {
+        cancelPullDownToHome();
+      }
+      return;
+    }
+
+    if (dragAxis === 'horizontal') {
+      dragAxis = null;
+      if (performance.now() - lastMoveTime > 65) {
+        velocity = 0;
+      }
+      startInertiaAndSnap();
+      return;
+    }
+
+    if (tappedCard) {
+      const cardIdx = Number(tappedCard.dataset.index);
+      const total = cardElements.length;
+      const snappedPos = Math.round(currentPos);
+      const tappedRel = Math.round(wrapSlot(cardIdx + snappedPos, total));
+
+      if (tappedRel !== 0) {
+        snapToTargetPos(snappedPos - tappedRel);
+      } else if (getItemForSlot(currentModeIndex, cardIdx)) {
+        openCardDetail(cardIdx);
+      }
+    }
   }
 
-  dialStageEl.addEventListener('pointerup', (e) => handleDialUp(e, false));
-  dialStageEl.addEventListener('pointercancel', (e) => handleDialUp(e, true));
+  dialStage.addEventListener('pointerup', handleStagePointerEnd);
+  dialStage.addEventListener('pointercancel', handleStagePointerEnd);
 
-  /* ---------- Bottom Dome Zone (Tap / Up = History Sheet) ---------- */
-  let zoneDrag = false;
+  // PC マウスホイールでの快適な横ダイヤル操作サポート
+  let wheelSnapTimer: number | null = null;
+  dialStage.addEventListener(
+    'wheel',
+    (e) => {
+      if (
+        isTransitioning ||
+        isMenuOpen ||
+        isSendingStep1 ||
+        isSendingStep2 ||
+        isDetailOpen ||
+        isEmptySpaceMode ||
+        isWaitingPeer ||
+        isOnboardingOpen ||
+        isLinkConfirmOpen ||
+        isReceivedOverlayOpen ||
+        isPeerConfirmOpen ||
+        isActionConfirmOpen ||
+        isErrorOverlayOpen
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      const step = -delta / 260;
+      updateWheel(applyRubberBandPos(currentPos + step, cardElements.length));
+      if (wheelSnapTimer !== null) window.clearTimeout(wheelSnapTimer);
+      wheelSnapTimer = window.setTimeout(() => {
+        snapToTargetPos(Math.round(currentPos));
+      }, 140);
+    },
+    { passive: false },
+  );
+
+  // 4. 下部スワイプゾーン（タップ／上スワイプでドーム展開、左右スワイプでモード切替）
+  let zonePointerId: number | null = null;
   let zoneStartX = 0;
   let zoneStartY = 0;
   let zoneDeltaX = 0;
   let zoneDeltaY = 0;
-  let zoneMode: '' | 'sheet' = '';
-  let zoneS: Array<{ t: number; y: number }> = [];
 
-  zoneEl.addEventListener('pointerdown', (e) => {
-    if (isTransitioning || !isHomeInteractive()) {
+  bottomSwipeZone.addEventListener('pointerdown', (e) => {
+    if (zonePointerId !== null) return;
+    if (
+      isTransitioning ||
+      isMenuOpen ||
+      isSendingStep1 ||
+      isSendingStep2 ||
+      isDetailOpen ||
+      isEmptySpaceMode ||
+      isActionConfirmOpen
+    ) {
       return;
     }
-    zoneDrag = true;
-    zoneMode = '';
+    zonePointerId = e.pointerId;
     zoneStartX = e.clientX;
     zoneStartY = e.clientY;
     zoneDeltaX = 0;
     zoneDeltaY = 0;
-    zoneS = [];
-    try {
-      zoneEl.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
+    bottomSwipeZone.setPointerCapture(e.pointerId);
   });
 
-  zoneEl.addEventListener('pointermove', (e) => {
-    if (!zoneDrag) {
-      return;
-    }
-    zoneDeltaX = (e.clientX - zoneStartX) / HS;
-    zoneDeltaY = (e.clientY - zoneStartY) / HS;
-    if (!zoneMode && zoneDeltaY < -9 && -zoneDeltaY > Math.abs(zoneDeltaX)) {
-      zoneMode = 'sheet';
-      menuSp.on = false;
-      infoVis.go(0);
-      menuSheetEl.classList.add('on');
-    }
-    if (zoneMode === 'sheet') {
-      zoneS.push({ t: performance.now(), y: zoneDeltaY });
-      if (zoneS.length > 6) {
-        zoneS.shift();
-      }
-      menuSp.x = clamp(-zoneDeltaY / (MH * 0.8), 0, 1.04);
-      menuSp.v = 0;
-      drawMenu();
-    }
+  bottomSwipeZone.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== zonePointerId) return;
+    if (isTransitioning || isMenuOpen || isSendingStep1 || isDetailOpen) return;
+    zoneDeltaX = e.clientX - zoneStartX;
+    zoneDeltaY = e.clientY - zoneStartY;
   });
 
-  zoneEl.addEventListener('pointerup', (e) => {
-    if (!zoneDrag) {
-      return;
+  function handleZonePointerEnd(e: PointerEvent): void {
+    if (e.pointerId !== zonePointerId) return;
+    zonePointerId = null;
+    if (bottomSwipeZone.hasPointerCapture(e.pointerId)) {
+      bottomSwipeZone.releasePointerCapture(e.pointerId);
     }
-    zoneDrag = false;
-    try {
-      zoneEl.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    if (zoneMode === 'sheet') {
-      let v = 0;
-      if (zoneS.length > 1) {
-        const a = zoneS[0]!;
-        const b = zoneS[zoneS.length - 1]!;
-        v = -(b.y - a.y) / Math.max(0.001, (b.t - a.t) / 1000) / MH;
-      }
-      setMenu(menuSp.x > 0.3 || v > 1.2, v);
-      return;
-    }
-    // 半円タップで履歴画面（ドーム拡大シート）を開く
-    if (Math.abs(zoneDeltaX) < 12 && Math.abs(zoneDeltaY) < 12 && isHomeInteractive()) {
-      playClickTick(950);
-      setMenu(true);
-    }
-  });
 
-  zoneEl.addEventListener('pointercancel', () => {
-    zoneDrag = false;
-    if (zoneMode === 'sheet') {
-      setMenu(menuSp.x > 0.5);
+    // 上へのフリック（24px以上上へスワイプ）でメニューを開く
+    if (zoneDeltaY < -24 && Math.abs(zoneDeltaY) >= Math.abs(zoneDeltaX) * 0.8) {
+      openMenu();
+      return;
     }
-  });
-  zoneEl.addEventListener('keydown', (e) => {
-    if (isHomeInteractive() && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      playClickTick(950);
-      setMenu(true);
-    }
-  });
 
-  // Menu scrim & sheet drag-down close
-  menuScrimEl.addEventListener('click', () => setMenu(false));
-  const sh = { on: false, y0: 0, moved: false, t: [] as Array<{ t: number; y: number }> };
-  menuSheetEl.addEventListener('pointerdown', (e) => {
-    const targetEl = e.target instanceof Element ? e.target : null;
-    if (
-      targetEl?.closest(
-        'button, a, input, label, .mn-row, .mn-preset-head, .mn-sub-row, .st-theme-card, .st-switch',
-      )
-    ) {
+    // タップ（移動距離が小さい場合）でもメニューを開く
+    if (Math.hypot(zoneDeltaX, zoneDeltaY) < 12) {
+      openMenu();
       return;
     }
-    const activeScroll = menuView === 'settings' ? menuSettingsScrollEl : menuScrollEl;
-    // リスト内がスクロール可能な位置にあるときはネイティブの縦スクロールを優先し、ドラッグ閉じを奪わない
-    if (
-      targetEl?.closest('.mn-scroll, .mn-settings-scroll') &&
-      (activeScroll.scrollTop > 0 || activeScroll.scrollHeight > activeScroll.clientHeight)
-    ) {
-      return;
-    }
-    sh.on = true;
-    sh.y0 = e.clientY;
-    sh.t = [];
-    sh.moved = false;
-    if (!targetEl?.closest('.mn-scroll, .mn-settings-scroll')) {
-      try {
-        menuSheetEl.setPointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-    }
-  });
-  menuSheetEl.addEventListener('pointermove', (e) => {
-    if (!sh.on) {
-      return;
-    }
-    const d = (e.clientY - sh.y0) / HS;
-    if (d <= 0 && !sh.moved) {
-      return;
-    }
-    if (Math.abs(d) > 6) {
-      sh.moved = true;
-    }
-    sh.t.push({ t: performance.now(), y: d });
-    if (sh.t.length > 6) {
-      sh.t.shift();
-    }
-    menuSp.on = false;
-    menuSp.x = clamp(1 - Math.max(0, d) / MH, 0, 1);
-    menuSp.v = 0;
-    drawMenu();
-  });
-  const handleSheetUp = () => {
-    if (!sh.on) {
-      return;
-    }
-    sh.on = false;
-    let v = 0;
-    if (sh.t.length > 1) {
-      const a = sh.t[0]!;
-      const b = sh.t[sh.t.length - 1]!;
-      v = (b.y - a.y) / Math.max(0.001, (b.t - a.t) / 1000) / MH;
-    }
-    if (sh.moved) {
-      setMenu(menuSp.x > 0.7 && v < 1.2, -v);
-    }
-  };
-  menuSheetEl.addEventListener('pointerup', handleSheetUp);
-  menuSheetEl.addEventListener('pointercancel', handleSheetUp);
 
-  // Top downward chevron trigger (Tap or swipe down to close menu sheet)
-  let cdDrag = false;
-  let cdStartX = 0;
-  let cdStartY = 0;
-  let cdDeltaX = 0;
-  let cdDeltaY = 0;
-  let cdMoved = false;
-  let cdSamples: Array<{ t: number; y: number }> = [];
-
-  menuCloseTriggerEl.addEventListener('pointerdown', (e) => {
-    if (!menuOpen) {
-      return;
+    // 左右スワイプによるモード切替
+    if (zoneDeltaX < -32 && currentModeIndex === 0) {
+      switchModeWithWave(1, -1);
+    } else if (zoneDeltaX > 32 && currentModeIndex === 1) {
+      switchModeWithWave(0, 1);
     }
-    e.stopPropagation();
-    cdDrag = true;
-    cdMoved = false;
-    cdStartX = e.clientX;
-    cdStartY = e.clientY;
-    cdDeltaX = 0;
-    cdDeltaY = 0;
-    cdSamples = [];
-    try {
-      menuCloseTriggerEl.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-  });
-
-  menuCloseTriggerEl.addEventListener('pointermove', (e) => {
-    if (!cdDrag) {
-      return;
-    }
-    cdDeltaX = (e.clientX - cdStartX) / HS;
-    cdDeltaY = (e.clientY - cdStartY) / HS;
-    if (cdDeltaY > 6) {
-      cdMoved = true;
-    }
-    if (cdMoved) {
-      cdSamples.push({ t: performance.now(), y: cdDeltaY });
-      if (cdSamples.length > 6) {
-        cdSamples.shift();
-      }
-      menuSp.on = false;
-      menuSp.x = clamp(1 - Math.max(0, cdDeltaY) / (MH * 0.72), 0, 1);
-      menuSp.v = 0;
-      drawMenu();
-    }
-  });
-
-  const handleCloseTriggerEnd = (e: PointerEvent, cancel: boolean) => {
-    if (!cdDrag) {
-      return;
-    }
-    cdDrag = false;
-    try {
-      menuCloseTriggerEl.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    if (cdMoved) {
-      let v = 0;
-      if (cdSamples.length > 1) {
-        const a = cdSamples[0]!;
-        const b = cdSamples[cdSamples.length - 1]!;
-        v = (b.y - a.y) / Math.max(0.001, (b.t - a.t) / 1000) / MH;
-      }
-      const shouldStayOpen = !cancel && menuSp.x > 0.78 && v < 0.8;
-      if (!shouldStayOpen) {
-        playClickTick(780);
-      }
-      setMenu(shouldStayOpen, -v);
-      return;
-    }
-    if (!cancel && Math.abs(cdDeltaX) < 14 && Math.abs(cdDeltaY) < 14) {
-      playClickTick(780);
-      setMenu(false);
-    }
-  };
-
-  menuCloseTriggerEl.addEventListener('pointerup', (e) => handleCloseTriggerEnd(e, false));
-  menuCloseTriggerEl.addEventListener('pointercancel', (e) => handleCloseTriggerEnd(e, true));
-  menuCloseTriggerEl.addEventListener('keydown', (e) => {
-    if (menuOpen && (e.key === 'Enter' || e.key === ' ')) {
-      e.preventDefault();
-      playClickTick(780);
-      setMenu(false);
-    }
-  });
-
-  // Full history popup modal controls
-  getById<HTMLButtonElement>(root, 'hm-close').addEventListener('click', (e) => {
-    e.stopPropagation();
-    closeHistoryModal();
-  });
-  historyModalEl.addEventListener('click', (e) => {
-    if (e.target === historyModalEl) {
-      closeHistoryModal();
-    }
-  });
-  historySearchInput.addEventListener('input', () => {
-    renderHistoryModalList();
-  });
-
-  // In-app browser notice banner
-  getById<HTMLButtonElement>(root, 'iab-close').addEventListener('click', (e) => {
-    e.stopPropagation();
-    iabBannerEl.classList.remove('on');
-    phoneEl.classList.remove('has-iab-banner');
-  });
-  if (isInAppBrowser()) {
-    iabBannerEl.classList.add('on');
-    phoneEl.classList.add('has-iab-banner');
   }
 
-  // iOS Safari でのピンチズーム・ジェスチャー拡大を完全防止（1本指の縦スクロールは妨げない）
-  if (!zoomGuardsBound) {
-    zoomGuardsBound = true;
-    const preventGesture = (ev: Event) => {
-      ev.preventDefault();
-    };
-    document.addEventListener('gesturestart', preventGesture, { passive: false });
-    document.addEventListener('gesturechange', preventGesture, { passive: false });
-    document.addEventListener('gestureend', preventGesture, { passive: false });
-    document.addEventListener(
-      'touchmove',
-      (ev: TouchEvent) => {
-        if (ev.touches.length >= 2) {
-          ev.preventDefault();
-        }
-      },
-      { passive: false },
-    );
-  }
+  bottomSwipeZone.addEventListener('pointerup', handleZonePointerEnd);
+  bottomSwipeZone.addEventListener('pointercancel', handleZonePointerEnd);
 
-  // Menu footer: 4-mode theme toggle & settings subview switch
-  themeBtnEl.addEventListener('click', (e) => {
-    e.stopPropagation();
-    playClickTick(1040);
-    cycleThemePreference();
-  });
-
-  menuSettingsBtnEl.addEventListener('click', (e) => {
-    e.stopPropagation();
-    playClickTick(1080);
-    setMenuView('settings');
-  });
-
-  getById<HTMLButtonElement>(root, 'mn-settings-back').addEventListener('click', (e) => {
-    e.stopPropagation();
-    playClickTick(860);
-    setMenuView('history');
-  });
-
-  settingsThemeBtns.forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const key = btn.dataset.themeKey as ThemeModeKey | undefined;
-      const spec = THEME_MODES.find((m) => m.key === key);
-      if (!spec) {
+  // 5. 上部モード切替（アカウント / パッケージ）タップでのモード切替
+  modeSwitchBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (
+        isMenuOpen ||
+        isSendingStep1 ||
+        isSendingStep2 ||
+        isDetailOpen ||
+        isTransitioning ||
+        isEmptySpaceMode ||
+        isActionConfirmOpen
+      ) {
         return;
       }
-      playClickTick(1100);
-      setThemePreference(spec.base, spec.tone);
+      const targetPage = Number(btn.dataset.page) as 0 | 1;
+      if (targetPage === currentModeIndex) return;
+      const direction: 1 | -1 = targetPage > currentModeIndex ? -1 : 1;
+      switchModeWithWave(targetPage, direction);
     });
   });
 
-  adminToggleInput.addEventListener('change', () => {
-    adminMode = adminToggleInput.checked;
-    saveAdminMode(adminMode);
-    playClickTick(adminMode ? 1160 : 820);
-    updateSettingsInfo();
+  // 5b. 削除・未保存離脱 確認モーダル操作
+  actionConfirmCancelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const cb = onActionConfirmCancel;
+    playClickTick(900);
+    closeActionConfirmModal();
+    cb?.();
   });
 
-  getById<HTMLButtonElement>(root, 'st-sensor-btn').addEventListener('click', (e) => {
+  actionConfirmOkBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    playClickTick(1060);
-    if (!boundHandlers) {
+    const cb = onActionConfirmOk;
+    playClickTick(1280);
+    closeActionConfirmModal();
+    cb?.();
+  });
+
+  // 6. ドーム閉じるヒント（∨ / ‹）＆ ドーム下スワイプ閉じ
+  let hintDownY = 0;
+  domeCloseHint.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    hintDownY = e.clientY;
+  });
+  domeCloseHint.addEventListener('pointerup', (e) => {
+    e.stopPropagation();
+    if (e.clientY - hintDownY > 40) {
+      closeMenu();
       return;
     }
-    void boundHandlers.onRequestSensorPermission().then((granted) => {
-      showPhoneToast(
-        granted
-          ? '加速度センサー許可: 有効'
-          : '加速度センサー許可: 未許可または非対応（中央タップで照合可能）',
-        2800,
-      );
-    });
-  });
-
-  getById<HTMLButtonElement>(root, 'st-manual-match-btn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    playClickTick(1180);
-    setMenu(false, undefined, false);
-    if (curStep === 'home') {
-      const entry = currentEntry();
-      triggerSendOrReceiveFromPull(entry);
-      showPhoneToast('テスト待機へ移行しました（「！」タップで照合テスト）', 2800);
+    if (bottomCircle.classList.contains('is-subview')) {
+      playClickTick(940);
+      switchDomeView('dome-menu-main');
     } else {
-      startManualSearch();
+      closeMenu();
     }
   });
 
-  getById<HTMLButtonElement>(root, 'st-reopen-onboard-btn').addEventListener('click', (e) => {
+  let menuStartY = 0;
+  bottomCircle.addEventListener('pointerdown', (e) => {
+    if (!isMenuOpen) return;
+    const targetEl = e.target as HTMLElement | null;
+    if (targetEl?.closest('.dome-subview-body')) {
+      menuStartY = -1;
+      return;
+    }
+    menuStartY = e.clientY;
+  });
+
+  bottomCircle.addEventListener('pointerup', (e) => {
+    if (!isMenuOpen || menuStartY < 0) return;
+    const deltaY = e.clientY - menuStartY;
+    if (deltaY > 40) {
+      closeMenu();
+    }
+  });
+
+  // 7. ドーム内部ナビゲーション・管理者権限・4モードテーマ切替・履歴タブ・設定操作
+  phoneFrame.querySelectorAll<HTMLButtonElement>('[data-menu-target]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const target = btn.dataset.menuTarget;
+      if (!target) return;
+      playClickTick(1140);
+      if (target === 'history') {
+        boundHandlers?.onOpenHistory();
+      } else if (target === 'settings') {
+        updateSettingsMeta();
+      }
+      switchDomeView(`dome-view-${target}`);
+    });
+  });
+
+  adminToggleBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    playClickTick(1020);
-    setMenu(false, undefined, false);
+    isAdminMode = !isAdminMode;
+    saveAdminToStorage();
+    applyThemeAndAdminState();
+    playClickTick(isAdminMode ? 1280 : 900);
+  });
+
+  baseBtns.forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const base = btn.dataset.base;
+      if ((base !== 'white' && base !== 'black') || base === currentBase) return;
+      currentBase = base;
+      saveThemeToStorage();
+      applyThemeAndAdminState();
+      playClickTick(1160);
+    });
+  });
+
+  colorBtns.forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const color = btn.dataset.color;
+      if ((color !== 'mono' && color !== 'color') || color === currentColor) return;
+      currentColor = color;
+      saveThemeToStorage();
+      applyThemeAndAdminState();
+      playClickTick(1220);
+    });
+  });
+
+  historyTabBtns.forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const tab = btn.dataset.historyTab;
+      if (tab !== 'received' && tab !== 'sent') return;
+      activeHistoryTab = tab;
+      historyTabBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      playClickTick(1050);
+      renderHistoryView();
+    });
+  });
+
+  settingsSoundBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    isSoundEnabled = !isSoundEnabled;
+    saveSoundToStorage();
+    applyThemeAndAdminState();
+    if (isSoundEnabled) {
+      playClickTick(1200);
+    }
+    showMiniToast(isSoundEnabled ? '効果音・振動をONにしました' : '効果音・振動をOFFにしました');
+  });
+
+  document.getElementById('settings-onboarding-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1140);
     openOnboarding();
   });
 
-  // Page dots mode switch
-  pageDotEls.forEach((dot) => {
-    dot.addEventListener('click', () => {
-      const tp = Number(dot.dataset.page);
-      if (tp === currentModeIndex) {
-        return;
+  document.getElementById('settings-sensor-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1140);
+    void boundHandlers?.onRequestSensorPermission().then((granted) => {
+      if (granted) {
+        showMiniToast('センサー権限が有効です');
       }
-      switchModeWithWave(tp);
     });
   });
 
-  /* ---------- Onboarding Overlay Actions ---------- */
-  onboardStartBtn.addEventListener('click', () => {
+  document.getElementById('settings-transfer-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1140);
+    copyProfileTransferLink();
+  });
+
+  document.getElementById('settings-manual-tap-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1260);
+    const fired = manualTapTrigger ? manualTapTrigger() : false;
+    showMiniToast(fired ? '手動タップを発火しました' : '待機状態でのみ発火できます');
+  });
+
+  document.getElementById('settings-demo-send-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1220);
+    runAdminDemoSend();
+  });
+
+  document.getElementById('settings-demo-receive-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1220);
+    runAdminDemoReceive();
+  });
+
+  document.getElementById('settings-clear-sent-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(920);
+    clearSentHistory();
+  });
+
+  // アプリ内ブラウザ警告バナー操作
+  document.getElementById('in-app-copy-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1140);
+    copyProfileTransferLink();
+  });
+
+  document.getElementById('in-app-close-btn')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(900);
+    inAppBannerEl.classList.remove('show');
+  });
+
+  // 相手送信待ち中（is-waiting-peer）のキャンセルボタン
+  waitingPeerCancelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(900);
+    isWaitingPeer = false;
+    isDemoPreviewMode = false;
+    boundHandlers?.onCancel();
+  });
+
+  // 8. 受信待機（空空間）の丸タップ → 本物の同時押しマッチング発火
+  receiveExcDotEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
+
+  receiveExcDotEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!isEmptySpaceMode || isTransitioning || isPeerConfirmOpen || isIncomingDropping || isErrorOverlayOpen || isWaitingPeer) {
+      return;
+    }
+    phoneFrame.classList.add('is-connecting');
+    playClickTick(1260);
+    const fired = manualTapTrigger ? manualTapTrigger() : false;
+    if (!fired) {
+      window.setTimeout(() => {
+        if (isEmptySpaceMode && !isPeerConfirmOpen && !isWaitingPeer) {
+          manualTapTrigger?.();
+        }
+      }, 260);
+    }
+  });
+
+  // 9. マッチング確認モーダル（いいえ / はい）
+  peerConfirmNoBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(900);
+    const wasDemo = isDemoPreviewMode;
+    closePeerConfirmModal();
+    if (wasDemo) {
+      restoreHomeFromTransferVisuals(true);
+      return;
+    }
+    boundHandlers?.onCancel();
+  });
+
+  peerConfirmYesBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!isPeerConfirmOpen) return;
+    playClickTick(1420);
+    const session = matchedSession;
+    const isReceiveOnly = (activeTransfer?.isReceiveOnly ?? false) || session?.role === 'receiver';
+    closePeerConfirmModal();
+
+    if (isReceiveOnly) {
+      // 受信専用：確認直後に空の応答を送信して相手からのペイロードを受理する
+      isWaitingPeer = true;
+      phoneFrame.classList.remove('sending-step1', 'is-receive-standby', 'receiving-ready', 'is-connecting');
+      exclamationHitZone.classList.remove('active');
+      if (receiveEmptyExcEl) {
+        receiveEmptyExcEl.style.transition = 'opacity 0.45s ease-out';
+        receiveEmptyExcEl.style.opacity = '0';
+      }
+      const heroCard = cardElements[activeCenterIndex];
+      if (heroCard && !isEmptySpaceMode) {
+        heroCard.style.opacity = '0';
+      }
+      bottomCircle.style.opacity = '0';
+      phoneFrame.classList.add('is-waiting-peer');
+      updateStageHint();
+      if (!isDemoPreviewMode) {
+        void boundHandlers?.onConfirmSend?.();
+      }
+      return;
+    }
+
+    // 送信 / 相互交換：レーダーを消して「！」→「i」回転へ（上スワイプで発射＆確定送信）
+    proceedToNextSendScene();
+  });
+
+  // 10. 受信リンク一覧オーバーレイ（コピー＆閉じる）
+  receivedLinksCopyAllBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (currentReceivedLinks.length === 0) return;
+    playClickTick(1160);
+    const text = currentReceivedLinks.map((l) => `${l.label}: ${l.value}`).join('\n');
+    copyTextToClipboard(text, `${currentReceivedLinks.length}件のリンクをコピーしました`);
+  });
+
+  const handleCloseReceivedOverlay = (): void => {
+    playClickTick(920);
+    const wasDemo = isDemoPreviewMode;
+    closeReceivedLinksOverlayVisual();
+    resetIncomingExclamation(true);
+    if (wasDemo) {
+      window.setTimeout(() => restoreHomeFromTransferVisuals(true), 220);
+      return;
+    }
+    boundHandlers?.onCancel();
+  };
+
+  receivedLinksCloseBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    handleCloseReceivedOverlay();
+  });
+
+  receivedLinksOverlay.addEventListener('click', (e) => {
+    if (e.target !== receivedLinksOverlay) return;
+    handleCloseReceivedOverlay();
+  });
+
+  // 11. 外部リンク起動確認モーダル
+  linkConfirmCancelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(900);
+    closeLinkConfirmModal();
+  });
+
+  linkConfirmOverlay.addEventListener('click', (e) => {
+    if (e.target !== linkConfirmOverlay) return;
+    playClickTick(900);
+    closeLinkConfirmModal();
+  });
+
+  linkConfirmCopyBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!pendingLinkToOpen) return;
+    playClickTick(1140);
+    copyTextToClipboard(pendingLinkToOpen.value, `${pendingLinkToOpen.label}のURLをコピーしました`);
+  });
+
+  linkConfirmOpenBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const targetLink = pendingLinkToOpen;
+    closeLinkConfirmModal();
+    if (!targetLink) return;
+    playClickTick(1280);
+    skipNativeConfirmOnce = true;
+    boundHandlers?.onOpenLink(targetLink);
+  });
+
+  // 12. 初回SNSオンボーディング操作
+  onboardingStartBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     completeOnboarding();
   });
 
-  /* ---------- Edit Screen Actions ---------- */
-  edTypeSelect.addEventListener('change', () => {
-    updateCardInputPlaceholders();
-    updateEditCardLiveAccent();
-  });
-  edServiceSelect.addEventListener('change', () => {
-    updateCardInputPlaceholders();
-    updateEditCardLiveAccent();
-  });
-  edUrlInput.addEventListener('input', () => {
-    updateEditCardLiveAccent();
-  });
-  edTitleInput.addEventListener('input', () => {
-    updateEditCardLiveAccent();
-  });
-
-  getById<HTMLButtonElement>(root, 'ed-card-back').addEventListener('click', () => {
-    transitionToStep('home');
-  });
-  getById<HTMLButtonElement>(root, 'ed-pkg-back').addEventListener('click', () => {
-    transitionToStep('home');
-  });
-
-  getById<HTMLButtonElement>(root, 'ed-card-save').addEventListener('click', () => {
-    if (!boundHandlers) {
-      return;
-    }
-    showEditError(null);
-    const type = edTypeSelect.value as ContactItem['type'];
-    const service = type === 'sns' && edServiceSelect.value ? edServiceSelect.value : undefined;
-    const value = edUrlInput.value.trim();
-    const defaultServiceLabels: Record<string, string> = {
-      x: 'X',
-      instagram: 'Instagram',
-      line: 'LINE',
-      discord: 'Discord',
-      github: 'GitHub',
-      tiktok: 'TikTok',
-      youtube: 'YouTube',
-    };
-    const label =
-      edTitleInput.value.trim() ||
-      (service
-        ? (defaultServiceLabels[service] ?? service.toUpperCase())
-        : type === 'url'
-          ? value.replace(/^https?:\/\//i, '').slice(0, 32)
-          : type);
-    if (!value) {
-      showEditError('URL・ID・連絡先を入力してください。');
-      return;
-    }
-    const targetId = currentEditTarget?.itemId;
-    closeEditorAfterSave = true;
-    pendingEditorToast = '保存しました';
-    boundHandlers.onSaveItem({
-      ...(targetId ? { id: targetId } : {}),
-      type,
-      service,
-      label,
-      value,
-    });
-  });
-
-  edCardDelBtn.addEventListener('click', (e) => {
+  onboardingSkipBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const id = currentEditTarget?.itemId;
-    if (!boundHandlers || !id) {
-      return;
-    }
-    playClickTick(720);
-    closeEditorAfterSave = true;
-    pendingEditorToast = 'リンクを削除しました';
-    boundHandlers.onDeleteItem(id);
+    playClickTick(900);
+    markOnboarded();
+    closeOnboardingVisual();
   });
 
-  getById<HTMLButtonElement>(root, 'ed-pkg-save').addEventListener('click', () => {
-    if (!boundHandlers) {
-      return;
-    }
-    showEditError(null);
-    const name = edPkgNameInput.value.trim();
-    if (!name) {
-      showEditError('パッケージ名を入力してください。');
-      return;
-    }
-    if (pkgSelectedIds.size === 0) {
-      showEditError('含めるリンクを 1 件以上選択してください。');
-      return;
-    }
-    const tplId = currentEditTarget?.templateId ?? `preset-${Date.now()}`;
-    closeEditorAfterSave = true;
-    pendingEditorToast = '保存しました';
-    boundHandlers.onSaveTemplate({
-      id: tplId,
-      name,
-      itemIds: Array.from(pkgSelectedIds),
-    });
-  });
-
-  edPkgDelBtn.addEventListener('click', (e) => {
+  // 13. エラーオーバーレイ（MATCH_TIMEOUT 時は待機継続リトライ可能）
+  errorOverlayRetryBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    const editingTemplateId = currentEditTarget?.templateId;
-    if (!boundHandlers || !editingTemplateId) {
-      return;
-    }
-    playClickTick(720);
-    closeEditorAfterSave = true;
-    pendingEditorToast = 'パッケージを削除しました';
-    boundHandlers.onDeleteTemplate(editingTemplateId);
+    playClickTick(1160);
+    closeErrorOverlayVisual();
+    showMiniToast('もう一度相手と同時に下の丸を押してください', 2600);
   });
 
-  getById<HTMLButtonElement>(root, 'ed-add').addEventListener('click', () => {
-    // Switch inside editor to create a new link item
-    currentEditTarget = { modeIndex: 0 };
-    showEditError(null);
-    edCardEl.classList.add('on');
-    edPkgEl.classList.remove('on');
-    edTypeSelect.value = 'url';
-    edServiceSelect.value = 'x';
-    edTitleInput.value = '';
-    edUrlInput.value = '';
-    edCardDelBtn.style.display = 'none';
-    updateCardInputPlaceholders();
-    setEditAccent(hueForOrderIndex(currentItems.length), null);
-  });
-
-  /* ---------- Wait / Fly / Recv Overlay Button Actions ---------- */
-  getById<HTMLButtonElement>(root, 'wait-cancel-btn').addEventListener('click', (e) => {
+  errorOverlayHomeBtn.addEventListener('click', (e) => {
     e.stopPropagation();
+    playClickTick(880);
+    closeErrorOverlayVisual();
     boundHandlers?.onCancel();
   });
 
-  getById<HTMLButtonElement>(root, 'fly-cancel-btn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    boundHandlers?.onCancel();
-  });
-
-  getById<HTMLButtonElement>(root, 'recv-done-btn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    boundHandlers?.onCancel();
-  });
-
-  /* ---------- SVG Touch / Pointer Controls (link, confirm, fly, recv, fail) ---------- */
-  let phoneDown: PhoneDownState | null = null;
-  let flyDrag: FlyDragState | null = null;
-
-  function toSvgPoint(e: PointerEvent): { x: number; y: number } {
-    const r = svgEl.getBoundingClientRect();
-    const s = r.width / 360 || 1;
-    return { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s };
-  }
-
-  function spawnTapMark(p: { x: number; y: number }): void {
-    const c = document.createElementNS(SVG_NS, 'circle');
-    c.setAttribute('class', 'f-onv');
-    c.setAttribute('cx', p.x.toFixed(1));
-    c.setAttribute('cy', p.y.toFixed(1));
-    c.setAttribute('r', '8');
-    svgEl.appendChild(c);
-    if (prefersReducedMotion()) {
-      setTimeout(() => c.remove(), 200);
-      return;
-    }
-    let t = 0;
-    addTicker((dt) => {
-      t += dt;
-      c.setAttribute('r', (8 + 28 * (1 - Math.exp(-t * 14))).toFixed(1));
-      c.setAttribute('opacity', (0.35 * Math.exp(-t * 7)).toFixed(3));
-      if (t > 0.7) {
-        c.remove();
-        return false;
-      }
-    });
-  }
-
-  function inRect(p: { x: number; y: number }, x: number, y: number, w: number, h: number): boolean {
-    return p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h;
-  }
-
-  phoneEl.addEventListener('pointerdown', (e) => {
-    if (busy || curStep === 'home' || curStep === 'edit') {
-      return;
-    }
-    const targetEl = e.target instanceof Element ? e.target : null;
-    if (targetEl?.closest('button, .recv-card, .cf-card, #iab-banner, #history-modal')) {
-      return;
-    }
-    const p = toSvgPoint(e);
-    spawnTapMark(p);
-    phoneDown = { step: curStep };
-
-    if (curStep === 'fly') {
-      if ((F.ph === 'idle' || F.ph === 'back') && Math.hypot(p.x - 180, p.y - F.y) < 120) {
-        flyDrag = { off: F.y - p.y, yPrev: p.y, tPrev: performance.now(), v: 0 };
-        F.ph = 'drag';
-        F.vy = 0;
-        try {
-          phoneEl.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-      }
-    } else if (curStep === 'confirm') {
-      if (inRect(p, 32, 360, 140, 50)) {
-        yesP.go(0.92);
-      } else if (inRect(p, 188, 360, 140, 50)) {
-        noP.go(0.92);
-      }
-    }
-  });
-
-  phoneEl.addEventListener('pointermove', (e) => {
-    if (flyDrag) {
-      const qf = toSvgPoint(e);
-      const nf = performance.now();
-      const dtf = Math.max(1, nf - flyDrag.tPrev) / 1000;
-      flyDrag.v = flyDrag.v * 0.6 + ((qf.y - flyDrag.yPrev) / dtf) * 0.4;
-      flyDrag.yPrev = qf.y;
-      flyDrag.tPrev = nf;
-      F.y = clamp(qf.y + flyDrag.off, -100, 780);
-      F.vy = 0;
-      applyFly();
-      return;
-    }
-    if (phoneDown && phoneDown.step === 'recv') {
-      const q2 = toSvgPoint(e);
-      if (phoneDown.px === undefined || phoneDown.py === undefined) {
-        phoneDown.px = q2.x;
-        phoneDown.py = q2.y;
-        phoneDown.mv = 0;
-      }
-      const ddx = q2.x - phoneDown.px;
-      phoneDown.mv = (phoneDown.mv ?? 0) + Math.abs(ddx) + Math.abs(q2.y - phoneDown.py);
-      phoneDown.px = q2.x;
-      phoneDown.py = q2.y;
-      if (Math.abs(ddx) > 0.4) {
-        stirLiquid(ddx * 40);
-      }
-    }
-  });
-
-  function handlePhoneRelease(e: PointerEvent, cancel: boolean): void {
-    if (!phoneDown) {
-      return;
-    }
-    const p = toSvgPoint(e);
-    const step = phoneDown.step;
-    yesP.go(1);
-    noP.go(1);
-
-    if (flyDrag) {
-      const f0 = flyDrag;
-      flyDrag = null;
-      phoneDown = null;
-      const vf = clamp(f0.v, -2600, 1200);
-      if (!cancel && (vf < -450 || F.y < 430)) {
-        F.ph = 'launch';
-        F.tl = F.t - 0.25;
-        F.vy = Math.min(vf, -650);
-      } else {
-        F.ph = 'back';
-        F.vy = vf * 0.5;
-      }
-      return;
-    }
-
-    phoneDown = null;
-    if (cancel || curStep !== step || busy) {
-      return;
-    }
-
-    if (step === 'confirm') {
-      if (inRect(p, 32, 360, 140, 50)) {
-        playClickTick(1300);
-        setTimeout(() => {
-          if (curStep !== 'confirm') {
-            return;
-          }
-          // 通常カード・＋カード（空送信）ともに「i」を上へはじく発射画面（fly）へ進む
-          transitionToStep('fly');
-        }, 200);
-      } else if (inRect(p, 188, 360, 140, 50)) {
-        playClickTick(700);
-        setTimeout(() => {
-          boundHandlers?.onCancel();
-        }, 180);
-      }
-      return;
-    }
-
-    if (step === 'link' || step === 'waitSend') {
-      if (!matchedSession && Math.hypot(p.x - 180, p.y - 380) < 120) {
-        startManualSearch();
-      }
-      return;
-    }
-
-    if (step === 'waitRecv') {
-      if (pendingRecvReveal) {
-        pendingRecvReveal = false;
-        transitionToStep('recv');
-        return;
-      }
-      if (
-        !matchedSession &&
-        (Math.hypot(p.x - 180, p.y - 380) < 130 || Math.hypot(p.x - 180, p.y - FLOOR) < 130)
-      ) {
-        startManualSearch();
-      }
-      return;
-    }
-
-    if (step === 'fail') {
+  errorOverlay.addEventListener('click', (e) => {
+    if (e.target !== errorOverlay) return;
+    playClickTick(880);
+    const shouldStay = lastErrorCode === 'MATCH_TIMEOUT' && (isSendingStep1 || isEmptySpaceMode) && !isWaitingPeer;
+    closeErrorOverlayVisual();
+    if (!shouldStay) {
       boundHandlers?.onCancel();
     }
-  }
-
-  phoneEl.addEventListener('pointerup', (e) => handlePhoneRelease(e, false));
-  phoneEl.addEventListener('pointercancel', (e) => handlePhoneRelease(e, true));
-
-  // Keyboard convenience on desktop
-  window.addEventListener('keydown', (e) => {
-    if (!isHomeInteractive()) {
-      return;
-    }
-    if (e.key === 'ArrowLeft') {
-      posSp.on = true;
-      posSp.x = currentPos;
-      posSp.v = 0;
-      posSp.go(Math.round(currentPos) + 1);
-    } else if (e.key === 'ArrowRight') {
-      posSp.on = true;
-      posSp.x = currentPos;
-      posSp.v = 0;
-      posSp.go(Math.round(currentPos) - 1);
-    } else if (e.key === 'ArrowUp') {
-      beginPull();
-      commitPull(0);
-    }
   });
 
-  mounted = true;
-  currentModeIndex = 1;
-  syncPageDots();
-  fitStage();
-  window.addEventListener('resize', fitStage);
-  if (typeof ResizeObserver !== 'undefined') {
-    new ResizeObserver(fitStage).observe(phoneEl);
-  }
-  applyThemeMode();
-  updateSettingsInfo();
-  applyWait();
-  rebuildModesData(false);
-  renderHistoryMenu();
-  resetHome(false);
-  if (pendingRestoredToast) {
-    const msg = pendingRestoredToast;
-    pendingRestoredToast = null;
-    showPhoneToast(msg, 3600);
-  }
-  if (!isOnboarded()) {
-    openOnboarding();
-  }
+  // 14. 画面リサイズ・モバイルキーボード開閉時の展開カード位置追従
+  const handleViewportResize = (): void => {
+    if (!isDetailOpen || isTransitioning) return;
+    const card = cardElements[expandedCardIndex];
+    if (card) {
+      renderExpandedInterpolated(card, expandedCardIndex, 1, modes[currentModeIndex], 0);
+    }
+  };
+  window.addEventListener('resize', handleViewportResize);
+  window.visualViewport?.addEventListener('resize', handleViewportResize);
 }
 
-/* ==========================================================================
-   UiModule Contract Implementation
-   ========================================================================== */
+// ============================================================================
+// UiModule 契約実装（backend/client/src/contracts.ts）
+// ============================================================================
 
 export function bindHandlers(handlers: UiHandlers): void {
   boundHandlers = handlers;
@@ -5407,11 +5453,28 @@ export function bindHandlers(handlers: UiHandlers): void {
 
 export function showHome(): void {
   mountUi();
-  if (!mounted) {
+  if (!mounted) return;
+
+  // ユーザーのスワイプ戻りアニメーションがすでに進行中なら中断しない
+  if (isLocalExitAnimating) {
+    closePeerConfirmModal();
+    closeErrorOverlayVisual();
+    closeReceivedLinksOverlayVisual();
     return;
   }
-  closeEditorAfterSave = false;
-  transitionToStep('home');
+
+  const wasInTransferOrOverlay =
+    isSendingStep1 ||
+    isSendingStep2 ||
+    isEmptySpaceMode ||
+    isPeerConfirmOpen ||
+    isReceivedOverlayOpen ||
+    isErrorOverlayOpen ||
+    isIncomingDropping ||
+    phoneFrame.classList.contains('is-waiting-peer') ||
+    phoneFrame.classList.contains('is-launching');
+
+  restoreHomeFromTransferVisuals(wasInTransferOrOverlay);
 }
 
 export function showRoleSelect(): void {
@@ -5419,27 +5482,17 @@ export function showRoleSelect(): void {
 }
 
 export function showItemPicker(items: ContactItem[], templates: Template[]): void {
-  currentItems = items.map((i) => ({ ...i }));
-  currentTemplates = templates.map((t) => ({ ...t, itemIds: [...t.itemIds] }));
-  mountUi();
-  if (!mounted) {
-    return;
-  }
-  rebuildModesData(true);
-  if (curStep !== 'home') {
-    transitionToStep('home');
-  }
+  showEditor(items, templates);
 }
 
 export function showReadyToExchange(): void {
   mountUi();
-  if (!mounted) {
-    return;
-  }
-  if (curStep !== 'link' && curStep !== 'waitSend') {
-    transitionToStep('link');
-  } else {
-    updateWaitOverlay();
+  if (!mounted) return;
+  if (!isSendingStep1 && !isSendingStep2 && !isEmptySpaceMode) {
+    const centerIdx = getCenterCardIndex();
+    activeCenterIndex = centerIdx;
+    pullProgress = 0.9;
+    dropAndLandAtBottom(centerIdx, false);
   }
 }
 
@@ -5449,122 +5502,116 @@ export function showReadyToSend(): void {
 
 export function showWaitingReceive(): void {
   mountUi();
-  if (!mounted) {
+  if (!mounted) return;
+  if (isSendingStep1) {
+    phoneFrame.classList.add('is-receive-standby');
     return;
   }
-  // ＋カード上引き（空送信）や送信フロー中は勝手に waitRecv（落下演出）へ遷移させない
-  if (
-    activeTransfer?.origin === 'pull' &&
-    (curStep === 'link' || curStep === 'waitSend' || curStep === 'ok' || curStep === 'confirm' || curStep === 'fly')
-  ) {
-    updateWaitOverlay();
-    return;
-  }
-  if (curStep !== 'waitRecv') {
-    transitionToStep('waitRecv');
-  } else {
-    updateWaitOverlay();
+  if (!isEmptySpaceMode && !isTransitioning) {
+    emptyPullProgress = 0.85;
+    completePullDownToEmptySpace();
   }
 }
 
 export function showMatchConfirm(session: Session): void {
   mountUi();
-  if (!mounted) {
-    return;
-  }
-  vibratePattern([35, 30, 60]);
+  if (!mounted) return;
   matchedSession = session;
-  transitionToStep('ok');
+  openPeerConfirmModal(session);
 }
 
 export function showEditor(items: ContactItem[], templates: Template[]): void {
-  currentItems = items.map((i) => ({ ...i }));
-  currentTemplates = templates.map((t) => ({ ...t, itemIds: [...t.itemIds] }));
+  mountUi();
+
+  // 新規保存時にメモを新規生成された ID へ紐付ける
+  let focusId: string | undefined;
+  if (pendingSaveMemo) {
+    if (pendingSaveMemo.existingId) {
+      focusId = pendingSaveMemo.existingId;
+      if (pendingSaveMemo.memo) {
+        itemMemos[pendingSaveMemo.existingId] = pendingSaveMemo.memo;
+      } else {
+        delete itemMemos[pendingSaveMemo.existingId];
+      }
+      saveMemosToStorage();
+    } else {
+      const added = items.find((it) => !pendingSaveMemo!.prevIds.has(it.id));
+      if (added) {
+        focusId = added.id;
+        if (pendingSaveMemo.memo) {
+          itemMemos[added.id] = pendingSaveMemo.memo;
+          saveMemosToStorage();
+        }
+      }
+    }
+    pendingSaveMemo = null;
+  } else if (currentModeIndex === 1) {
+    const prevTplIds = new Set(currentTemplates.map((t) => t.id));
+    const addedTpl = templates.find((t) => !prevTplIds.has(t.id));
+    if (addedTpl) {
+      focusId = addedTpl.id;
+    }
+  }
+
+  currentItems = items.map((it) => ({ ...it }));
+  currentTemplates = templates.map((tpl) => ({ ...tpl, itemIds: [...tpl.itemIds] }));
+  updateSettingsMeta();
+
   if (isBulkSavingOnboarding) {
     return;
   }
-  mountUi();
+
   if (!mounted) {
+    rebuildModesFromStore(focusId);
     return;
   }
-  rebuildModesData(true);
-  if (closeEditorAfterSave) {
-    closeEditorAfterSave = false;
-    const toastMsg = pendingEditorToast ?? '保存しました';
-    pendingEditorToast = null;
-    showPhoneToast(toastMsg, 2200);
-    transitionToStep('home');
-    return;
-  }
-  if (curStep !== 'edit') {
-    openEdit({ modeIndex: currentModeIndex, itemIndex: selIdx() });
-  } else if (edPkgEl.classList.contains('on')) {
-    renderPkgChecklist();
+
+  const shouldCloseDetail = pendingDetailClose && isDetailOpen;
+  pendingDetailClose = false;
+
+  if (shouldCloseDetail) {
+    closeCardDetail(0, () => {
+      rebuildModesFromStore(focusId);
+      buildWheelCards(currentModeIndex);
+      renderAllCards(1);
+      updateCenterTitle(true);
+    });
+  } else {
+    rebuildModesFromStore(focusId);
+    buildWheelCards(currentModeIndex);
+    renderAllCards(1);
+    updateCenterTitle(true);
   }
 }
 
 export function playSendAnimation(): void {
   vibratePattern([45, 30, 80]);
-  if (curStep !== 'recv' && curStep !== 'fly') {
-    showPhoneToast('連絡先を送信しました！', 2600);
-  }
 }
 
 export function playReceiveAnimation(): void {
-  backendReceiveTriggered = true;
   vibratePattern([45, 30, 80]);
 }
 
 export function showReceivedLinks(links: SafeLink[]): void {
-  backendReceiveTriggered = true;
-  currentReceivedLinks = links.map((l) => ({ ...l }));
   mountUi();
-  if (!mounted) {
+  if (!mounted) return;
+
+  const copied = links.map((l) => ({ ...l }));
+
+  // 自分の「i」が上へ飛び出している最中なら完了後に続けて受信演出を再生
+  if (isFlyInProgress) {
+    pendingIncomingLinks = copied;
     return;
   }
-  if (historyModalOpen) {
-    closeHistoryModal();
-  }
-  if (menuOpen) {
-    setMenu(false, undefined, false);
-  }
-  if (deferredHueTimer !== null) {
-    clearTimeout(deferredHueTimer);
-    deferredHueTimer = null;
-  }
 
-  // 相手から届いたカードの色（主要SNSブランドカラー含む・または空の「！」枠線）を落下「！」(#wgr)・底面「！」(#rg)・液体(#lg)へ統一反映
-  if (links.length === 0) {
-    phoneEl.setAttribute('data-empty', '');
-    phoneEl.style.removeProperty('--sel');
-    phoneEl.style.setProperty('--sel-a', 'var(--sel)');
-    phoneEl.style.setProperty('--sel-b', 'var(--sel)');
-    phoneEl.style.removeProperty('--sel-bg');
-    phoneEl.style.removeProperty('--sel-fg');
-    phoneEl.style.removeProperty('--selc');
-    setHue(EMPTY_HUE, EMPTY_HUE);
-  } else {
-    phoneEl.removeAttribute('data-empty');
-    const recvVis = resolveReceivedVisual(links);
-    applyAccentStyling(
-      recvVis.hues,
-      recvVis.brands,
-      recvVis.singleBrand,
-      links.length > 1,
-    );
-  }
-
-  if (prefersReducedMotion()) {
-    pendingRecvReveal = false;
-    transitionToStep('recv');
-    return;
-  }
-  // 相手カード色の「！」（または空の枠線「！」）が上から落ちてバウンド着地 → 受信画面へ連続再生
-  pendingRecvReveal = true;
-  transitionToStep('waitRecv');
+  handleIncomingLinksPresentation(copied);
 }
 
 export function confirmOpenLink(link: SafeLink): boolean {
+  if (skipNativeConfirmOnce) {
+    skipNativeConfirmOnce = false;
+    return true;
+  }
   if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
     return window.confirm(
       `${link.label}\nドメイン: ${link.domain}\n(${link.value})\n\nこの外部リンクを開きますか？`,
@@ -5574,44 +5621,55 @@ export function confirmOpenLink(link: SafeLink): boolean {
 }
 
 export function showHistory(records: ReceivedRecord[]): void {
-  currentHistory = records.slice();
+  currentHistory = records.map((rec) => ({
+    ...rec,
+    links: rec.links.map((l) => ({ ...l })),
+  }));
   mountUi();
-  if (!mounted) {
-    return;
-  }
-  renderHistoryMenu();
-  if (!menuOpen && curStep === 'home') {
-    setMenu(true, undefined, false);
-  }
+  if (!mounted) return;
+  renderHistoryView();
 }
 
 export function showError(error: ErrorCode): void {
+  mountUi();
+  if (!mounted) return;
+
   if (isBulkSavingOnboarding) {
     onboardingSaveError = error;
     return;
   }
-  mountUi();
-  if (!mounted) {
+
+  pendingSaveMemo = null;
+  pendingDetailClose = false;
+  const msg = ERROR_MESSAGES[error] ?? '予期しないエラーが発生しました';
+
+  if (isDetailOpen) {
+    showInlineDetailError(msg);
     return;
   }
-  closeEditorAfterSave = false;
-  const msg = ERROR_MESSAGES[error];
-  if (curStep === 'edit') {
-    showEditError(msg);
-    return;
-  }
+
   if (error === 'PERMISSION_DENIED') {
-    showPhoneToast(msg, 3800);
+    showMiniToast(msg, 3600);
     return;
   }
-  if (curStep === 'home') {
-    showPhoneToast(msg, 3500);
+
+  if (
+    !isSendingStep1 &&
+    !isSendingStep2 &&
+    !isEmptySpaceMode &&
+    !isPeerConfirmOpen &&
+    !isWaitingPeer &&
+    !phoneFrame.classList.contains('is-waiting-peer') &&
+    !phoneFrame.classList.contains('is-connecting')
+  ) {
+    showMiniToast(msg, 3400);
     return;
   }
-  transitionToStep('fail', msg);
+
+  openErrorOverlay(msg, error);
 }
 
-export const uiBeta: UiModule = {
+export const uiAlpha: UiModule = {
   bindHandlers,
   showHome,
   showRoleSelect,
@@ -5628,3 +5686,6 @@ export const uiBeta: UiModule = {
   showHistory,
   showError,
 };
+
+/** 互換用エイリアス */
+export const uiBeta: UiModule = uiAlpha;

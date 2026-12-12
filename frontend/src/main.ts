@@ -1,9 +1,9 @@
 /**
- * @fileoverview クライアント側エントリポイント（βテスト版：本実装モジュール＋簡易モバイルUI起動）。
+ * @fileoverview クライアント側エントリポイント（α-test 版：本実装バックエンド＋扇形ダイヤル新UI起動）。
  *
  * 【責務】
  * - `{ ...stub, ...real }` の形式で、全モジュール（`link` / `store` / `sensor` / `net`）を本実装で合成する
- * - βテスト用 UI（`uiBeta`）と手動接触テストトリガーを接続して `app.startApp()` を起動する
+ * - α-test 用 UI（`uiAlpha`）と手動接触トリガーを接続して `app.startApp()` を起動する
  */
 
 import './dial.css';
@@ -28,7 +28,7 @@ import {
   decodeShareProfileParam,
   hydrateInitialData,
   notifyProfileRestored,
-  uiBeta,
+  uiAlpha,
 } from './ui';
 
 const link: LinkModule = { ...linkStub, ...linkReal };
@@ -126,7 +126,7 @@ function restoreSharedProfileFromUrl(): void {
 // 別ブラウザ引き継ぎリンク経由の起動時は、初期描画前にデータを自動復元する
 restoreSharedProfileFromUrl();
 
-// PC / HTTP テストでも本物の WebSocket マッチングを試せる手動接触ボタンを接続
+// PC / 実機テストで本物の WebSocket 同時押し照合を発火するトリガーを接続
 bindManualTapTrigger(() => triggerManualTap());
 
 // 起動時に端末内保存済み（localStorage）のリンク・プリセット・履歴を UI へ初期反映
@@ -137,7 +137,7 @@ const app = createApp({
   store,
   sensor,
   net,
-  ui: uiBeta,
+  ui: uiAlpha,
 });
 
 app.startApp();
