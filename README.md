@@ -48,7 +48,21 @@ it's me! (イッツミー)
 - 色々なアニメーションで見た目から面白くした。相手に情報を送信する時や、受け取った時など。
 
 ## スクリーンショット(任意)
-
+<img width="1080" height="2400" alt="Screenshot_20261212-182359" src="https://github.com/user-attachments/assets/4213a69a-1fcc-4572-9f1c-43538ba8f772" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182839" src="https://github.com/user-attachments/assets/b70393cb-54de-4482-af6d-6cc1577b2a33" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182537" src="https://github.com/user-attachments/assets/c149e408-e95d-4884-b0b0-1cff8f5bda4c" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182523" src="https://github.com/user-attachments/assets/f700b19a-3b37-419f-9c3b-734511721fd2" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182517" src="https://github.com/user-attachments/assets/fd040c4b-8432-4268-af1b-7591d8982046" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182513" src="https://github.com/user-attachments/assets/60b15d5e-4198-466f-ba35-d7811770c3e8" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182508" src="https://github.com/<img width="1080" height="2400" alt="Screenshot_20261212-183209" src="https://github.com/user-attachments/assets/62388244-be21-41e2-960d-757d59e98080" />
+<img width="1080" height="2400" alt="Screenshot_20261212-183146" src="https://github.com/user-attachments/assets/11c0d07a-142e-45f2-8908-38ca62f08c41" />
+<img width="1080" height="2400" alt="Screenshot_20261212-183126" src="https://github.com/user-attachments/assets/5a437c71-7670-4895-9a0b-75231e35776f" />
+<img width="1080" height="2400" alt="Screenshot_20261212-183115" src="https://github.com/user-attachments/assets/f59b82e2-6a4e-4893-9127-4daf25d0c735" />
+<img width="1080" height="2400" alt="Screenshot_20261212-183108" src="https://github.com/user-attachments/assets/59aeaf36-2965-489b-be8c-2345d51f716e" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182917" src="https://github.com/user-attachments/assets/5d030c00-2cec-48aa-aa7e-33629e0f00d8" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182904" src="https://github.com/user-attachments/assets/4d909ca0-2540-4fe6-8ebb-8c484f8f4142" />
+<img width="1080" height="2400" alt="Screenshot_20261212-182854" src="https://github.com/user-attachments/assets/301c4327-8a4f-46ae-a79b-52b5eb0d6348" />
+user-attachments/assets/be93c6e7-e3b2-4184-a387-f833d240d824" />
 
 ## 開発体制
 
