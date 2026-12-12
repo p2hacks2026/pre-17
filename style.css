@@ -27,37 +27,54 @@ body {
   overflow: hidden;
 }
 
-/* 画面上部のページインジケーター（● ○） */
-.page-dots {
+/* 画面上部のモード切替（アカウント / パッケージ） */
+.mode-switcher {
   position: absolute;
-  top: 28px;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
+  align-items: center;
   gap: 10px;
   z-index: 20;
+  font-family: 'Montserrat', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+  white-space: nowrap;
   transition: opacity 0.25s ease;
 }
 
-.phone-frame.menu-open .page-dots,
-.phone-frame.sending-step1 .page-dots,
-.phone-frame.detail-open .page-dots {
+.phone-frame.menu-open .mode-switcher,
+.phone-frame.sending-step1 .mode-switcher,
+.phone-frame.detail-open .mode-switcher,
+.phone-frame.is-empty-space .mode-switcher {
   opacity: 0;
   pointer-events: none;
 }
 
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid #000000;
-  background: #ffffff;
+.mode-switch-btn {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid transparent;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 200;
+  letter-spacing: 0.08em;
+  color: var(--muted-color);
+  padding: 4px 2px;
   cursor: pointer;
-  transition: background 0.2s ease;
+  transition: color 0.2s ease, border-color 0.2s ease;
 }
 
-.dot.active {
-  background: #000000;
+.mode-switch-btn.active {
+  color: var(--fg-color);
+  font-weight: 300;
+  border-bottom-color: var(--fg-color);
+}
+
+.mode-switch-sep {
+  font-size: 12px;
+  font-weight: 100;
+  color: var(--subtle-border);
+  pointer-events: none;
 }
 
 /* ダイヤルステージ（常に中央固定・横ズレなし） */
@@ -741,13 +758,6 @@ body {
   --surface-hover: rgba(255, 255, 255, 0.08);
 }
 
-.phone-frame .dot {
-  border-color: var(--fg-color);
-  background: var(--bg-color);
-}
-.phone-frame .dot.active {
-  background: var(--fg-color);
-}
 .phone-frame .center-title {
   color: var(--fg-color);
 }
@@ -1461,7 +1471,7 @@ body {
 /* ==========================================
    ステップ2（「i」回転＆停止状態）：レーダー消去・共通回転用スタイル
    ========================================== */
-.phone-frame.sending-step2 .page-dots,
+.phone-frame.sending-step2 .mode-switcher,
 .phone-frame.sending-step2 .center-title {
   opacity: 0 !important;
   pointer-events: none;

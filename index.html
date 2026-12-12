@@ -11,10 +11,11 @@
 </head>
 <body>
   <div class="phone-frame is-colorful">
-    <!-- 画面上部のページインジケーター -->
-    <div class="page-dots">
-      <div class="dot active" data-page="0"></div>
-      <div class="dot" data-page="1"></div>
+    <!-- 画面上部のモード切替（アカウント / パッケージ） -->
+    <div class="mode-switcher" role="tablist" aria-label="モード切替">
+      <button type="button" class="mode-switch-btn active" data-page="0">アカウント</button>
+      <span class="mode-switch-sep">/</span>
+      <button type="button" class="mode-switch-btn" data-page="1">パッケージ</button>
     </div>
 
     <!-- 中央カードのタイトル表示 -->

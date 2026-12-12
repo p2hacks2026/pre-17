@@ -7,7 +7,7 @@ const domeCloseHint = document.getElementById("dome-close-hint");
 const bottomSwipeZone = document.getElementById("bottom-swipe-zone");
 const exclamationHitZone = document.getElementById("exclamation-hit-zone");
 const swipeUpCue = document.getElementById("swipe-up-cue");
-const dots = document.querySelectorAll(".dot");
+const modeSwitchBtns = document.querySelectorAll(".mode-switch-btn");
 const centerTitle = document.getElementById("center-title");
 
 
@@ -1595,8 +1595,8 @@ function switchModeWithWave(nextModeIndex, direction) {
   }
   velocity = 0;
 
-  dots.forEach((dot, idx) => {
-    dot.classList.toggle("active", idx === nextModeIndex);
+  modeSwitchBtns.forEach((btn, idx) => {
+    btn.classList.toggle("active", idx === nextModeIndex);
   });
 
   const oldMode = modes[currentModeIndex];
@@ -1741,10 +1741,10 @@ function handleZonePointerEnd(e) {
 
 bottomSwipeZone.addEventListener("pointerup", handleZonePointerEnd);
 bottomSwipeZone.addEventListener("pointercancel", handleZonePointerEnd);
-dots.forEach((dot) => {
-  dot.addEventListener("click", () => {
-    if (isMenuOpen || isSendingStep1 || isDetailOpen || isTransitioning) return;
-    const targetPage = Number(dot.dataset.page);
+modeSwitchBtns.forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (isMenuOpen || isSendingStep1 || isSendingStep2 || isDetailOpen || isTransitioning) return;
+    const targetPage = Number(btn.dataset.page);
     if (targetPage === currentModeIndex) return;
     const direction = targetPage > currentModeIndex ? -1 : 1;
     switchModeWithWave(targetPage, direction);
@@ -2775,4 +2775,21 @@ if (typeof returnFromEmptySpaceToHome === "function") {
     }
     _origReturnFromEmptySpaceToHome();
   };
+}
+
+// 上部の「受信」誘導サインをタップしたら受信待機画面へ遷移
+const topReceiveCueBtn = document.getElementById("top-receive-cue");
+if (topReceiveCueBtn) {
+  topReceiveCueBtn.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+  });
+  topReceiveCueBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (isEmptySpaceMode || isTransitioning) return;
+    if (typeof enterEmptySpaceForReceive === "function") {
+      enterEmptySpaceForReceive();
+    } else if (typeof openEmptySpaceMode === "function") {
+      openEmptySpaceMode();
+    }
+  });
 }
