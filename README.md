@@ -54,7 +54,7 @@ it's me! (イッツミー)
 <img width="300" alt="Screenshot_20261212-182537" src="https://github.com/user-attachments/assets/c149e408-e95d-4884-b0b0-1cff8f5bda4c" />
 <img width="300" alt="Screenshot_20261212-182523" src="https://github.com/user-attachments/assets/f700b19a-3b37-419f-9c3b-734511721fd2" />
 <img width="300" alt="Screenshot_20261212-182839" src="https://github.com/user-attachments/assets/b70393cb-54de-4482-af6d-6cc1577b2a33" />
-<img width="1080" height="2400" alt="Screenshot_20261212-183209" src="https://github.com/user-attachments/assets/62388244-be21-41e2-960d-757d59e98080" />
+<img width="300" alt="Screenshot_20261212-183209" src="https://github.com/user-attachments/assets/62388244-be21-41e2-960d-757d59e98080" />
 <img width="300" alt="Screenshot_20261212-183146" src="https://github.com/user-attachments/assets/11c0d07a-142e-45f2-8908-38ca62f08c41" />
 <img width="300" alt="Screenshot_20261212-183126" src="https://github.com/user-attachments/assets/5a437c71-7670-4895-9a0b-75231e35776f" />
 <img width="300" alt="Screenshot_20261212-183115" src="https://github.com/user-attachments/assets/f59b82e2-6a4e-4893-9127-4daf25d0c735" />
