@@ -302,6 +302,7 @@ let exclamationHitZone!: HTMLDivElement;
 let swipeUpCue!: HTMLDivElement;
 let modeSwitchBtns!: NodeListOf<HTMLButtonElement>;
 let centerTitle!: HTMLDivElement;
+let centerSubtitle!: HTMLDivElement;
 let domeMenuViews!: NodeListOf<HTMLDivElement>;
 let adminToggleBtn: HTMLButtonElement | null = null;
 let adminStateBadge: HTMLSpanElement | null = null;
@@ -1643,11 +1644,22 @@ function applyActiveGradientFromCard(card: HTMLDivElement | undefined): void {
   }
 }
 
+function getSubtitleForCard(item: DialCardItem | undefined): string {
+  if (!item) return '';
+  if (item.isAddCard) {
+    return currentModeIndex === 0
+      ? '＋ をタップしてSNSや連絡先を登録'
+      : '＋ をタップして連絡先をひとつにまとめる';
+  }
+  return 'タップで編集 ・ 上に引き上げて送信';
+}
+
 function updateCenterTitle(immediate = false): void {
   if (!centerTitle) return;
   const centerIdx = getCenterCardIndex();
   const item = getItemForSlot(currentModeIndex, centerIdx);
   const nextTitle = item?.title ?? '';
+  const nextSubtitle = getSubtitleForCard(item);
 
   const activeCard = cardElements[centerIdx];
   if (activeCard) {
@@ -1670,15 +1682,24 @@ function updateCenterTitle(immediate = false): void {
     centerTitle.classList.remove('is-switching');
     centerTitle.classList.toggle('is-jp', isJapanese);
     centerTitle.textContent = nextTitle;
+    if (centerSubtitle) {
+      centerSubtitle.classList.remove('is-switching');
+      centerSubtitle.textContent = nextSubtitle;
+    }
     return;
   }
 
   centerTitle.classList.add('is-switching');
+  centerSubtitle?.classList.add('is-switching');
   if (titleSwitchTimer !== null) window.clearTimeout(titleSwitchTimer);
   titleSwitchTimer = window.setTimeout(() => {
     centerTitle.classList.toggle('is-jp', isJapanese);
     centerTitle.textContent = nextTitle;
     centerTitle.classList.remove('is-switching');
+    if (centerSubtitle) {
+      centerSubtitle.textContent = nextSubtitle;
+      centerSubtitle.classList.remove('is-switching');
+    }
   }, 90);
 }
 
@@ -3254,6 +3275,9 @@ function restoreHomeFromTransferVisuals(animateCardsIn: boolean): void {
   if (centerTitle) {
     centerTitle.style.opacity = '';
   }
+  if (centerSubtitle) {
+    centerSubtitle.style.opacity = '';
+  }
 
   isMenuOpen = false;
   isSendingStep1 = false;
@@ -3331,6 +3355,9 @@ function renderHomeMochiRetract(progress: number): void {
 
   if (centerTitle) {
     centerTitle.style.opacity = String(Math.max(0, 1 - p * 1.4));
+  }
+  if (centerSubtitle) {
+    centerSubtitle.style.opacity = String(Math.max(0, 1 - p * 1.4));
   }
 }
 
@@ -3441,12 +3468,16 @@ function cancelPullDownToHome(): void {
     if (centerTitle) {
       centerTitle.style.opacity = String(easeOut);
     }
+    if (centerSubtitle) {
+      centerSubtitle.style.opacity = String(easeOut);
+    }
 
     if (elapsed < totalDur) {
       requestAnimationFrame(stepBack);
     } else {
       emptyPullProgress = 0;
       if (centerTitle) centerTitle.style.opacity = '';
+      if (centerSubtitle) centerSubtitle.style.opacity = '';
       bottomSwipeZone.classList.remove('hidden');
       renderAllCards(1);
       isTransitioning = false;
@@ -3521,16 +3552,19 @@ function returnFromEmptySpaceToHome(notifyBackendCancel = false): void {
         if (centerTitle) {
           centerTitle.style.opacity = String(easeOut);
         }
+        if (centerSubtitle) {
+          centerSubtitle.style.opacity = String(easeOut);
+        }
 
         if (elapsed < totalDur) {
           requestAnimationFrame(stepMochiReturn);
         } else {
           emptyPullProgress = 0;
           if (centerTitle) centerTitle.style.opacity = '';
+          if (centerSubtitle) centerSubtitle.style.opacity = '';
           bottomSwipeZone.classList.remove('hidden');
-          activeTransfer = null;
-          matchedSession = null;
           renderAllCards(1);
+          updateCenterTitle(true);
           isTransitioning = false;
           isLocalExitAnimating = false;
         }
@@ -3542,7 +3576,6 @@ function returnFromEmptySpaceToHome(notifyBackendCancel = false): void {
 
   requestAnimationFrame(stepFlyUp);
 }
-
 // ============================================================================
 // 受信演出：上から色付き「！」が降下 → 色が抜けて液体で空間を満たす → リンク一覧表示
 // ============================================================================
@@ -4654,8 +4687,9 @@ function mountUi(): void {
         <button type="button" class="mode-switch-btn active" data-page="1" role="tab" aria-selected="true">パッケージ</button>
       </div>
 
-      <!-- 中央カードのタイトル表示 -->
+      <!-- 中央カードのタイトル・操作ヒント表示 -->
       <div id="center-title" class="center-title"></div>
+      <div id="center-subtitle" class="center-subtitle"></div>
 
       <!-- ダイヤルステージ -->
       <div id="dial-stage" class="dial-stage">
@@ -4962,6 +4996,7 @@ function mountUi(): void {
   swipeUpCue = document.getElementById('swipe-up-cue') as HTMLDivElement;
   modeSwitchBtns = appRoot.querySelectorAll<HTMLButtonElement>('.mode-switch-btn');
   centerTitle = document.getElementById('center-title') as HTMLDivElement;
+  centerSubtitle = document.getElementById('center-subtitle') as HTMLDivElement;
   domeMenuViews = appRoot.querySelectorAll<HTMLDivElement>('.dome-menu-view');
   adminToggleBtn = document.getElementById('admin-toggle-btn') as HTMLButtonElement | null;
   adminStateBadge = document.getElementById('admin-state-badge') as HTMLSpanElement | null;

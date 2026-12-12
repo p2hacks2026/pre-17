@@ -3099,6 +3099,124 @@ body.theme-black-backdrop {
   transform: scale(0.97);
 }
 
+.center-subtitle {
+  position: absolute;
+  /* 中央タイトル（top: clamp(92px, 19%, 170px) / 約58px 高）の直下に配置して重なりを防ぐ */
+  top: calc(clamp(92px, 19%, 170px) + 72px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 84%;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 300;
+  letter-spacing: 0.06em;
+  color: rgba(17, 17, 17, 0.48);
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 5;
+}
+
+.phone-frame.theme-black .center-subtitle {
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.center-subtitle.is-switching {
+  opacity: 0;
+  transform: translate(-50%, 4px);
+}
+
+.phone-frame.menu-open .center-subtitle,
+.phone-frame.detail-open .center-subtitle,
+.phone-frame.sending-step1 .center-subtitle,
+.phone-frame.sending-step2 .center-subtitle,
+.phone-frame.is-empty-space .center-subtitle {
+  opacity: 0 !important;
+}
+
+/* 画面最上部の受信引き下げハンドル（天井の弧 ＋ ∨ 引き下げて受信） */
+.top-receive-cue {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 240px;
+  height: 46px;
+  background: transparent;
+  border: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  color: rgba(17, 17, 17, 0.36);
+  cursor: pointer;
+  z-index: 6;
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.top-receive-arch {
+  position: absolute;
+  top: -312px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 340px;
+  height: 340px;
+  border-radius: 50%;
+  background: rgba(17, 17, 17, 0.04);
+  border-bottom: 1px solid rgba(17, 17, 17, 0.09);
+  pointer-events: none;
+  transition: transform 0.25s ease, background 0.25s ease;
+}
+
+.top-receive-chevron {
+  position: relative;
+  z-index: 1;
+  margin-top: 6px;
+  opacity: 0.85;
+  animation: topCueFloat 2.6s ease-in-out infinite;
+}
+
+.top-receive-label {
+  position: relative;
+  z-index: 1;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 300;
+  letter-spacing: 0.08em;
+}
+
+.top-receive-cue:active .top-receive-arch {
+  transform: translateX(-50%) translateY(4px);
+}
+
+.phone-frame.theme-black .top-receive-cue {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.phone-frame.theme-black .top-receive-arch {
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+.phone-frame.menu-open .top-receive-cue,
+.phone-frame.detail-open .top-receive-cue,
+.phone-frame.sending-step1 .top-receive-cue,
+.phone-frame.sending-step2 .top-receive-cue,
+.phone-frame.is-empty-space .top-receive-cue {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+@keyframes topCueFloat {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(2.5px);
+  }
+}
+
 /* ==========================================
    パッケージのグラデーション配色（構成アカウント色 → 下から上へ）
    - 下端色（stops[0]）は「！」の点・ドーム・各種アクセントと共通
