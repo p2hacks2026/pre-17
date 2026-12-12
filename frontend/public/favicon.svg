@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#FFFFFF"/>
+  <g fill="#111111">
+    <!-- i (現在のアプリ実寸 54x196 / rx=8 / dot=54 / gap=17 の相似スケール) -->
+    <circle cx="192" cy="130" r="32"/>
+    <rect x="160" y="182" width="64" height="232" rx="9.5"/>
+    <!-- ! (現在のアプリ実寸 54x196 / rx=8 / dot=54 / gap=17 の相似スケール) -->
+    <rect x="288" y="98" width="64" height="232" rx="9.5"/>
+    <circle cx="320" cy="382" r="32"/>
+  </g>
+</svg>
