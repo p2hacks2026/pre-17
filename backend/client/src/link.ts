@@ -29,6 +29,7 @@ const SNS_BASE_URLS: Record<string, string> = {
   youtube: 'https://www.youtube.com/@',
   linkedin: 'https://www.linkedin.com/in/',
   line: 'https://line.me/ti/p/',
+  discord: 'https://discord.com/users/',
 };
 
 function hasControlChars(str: string): boolean {

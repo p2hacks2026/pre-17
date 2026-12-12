@@ -44,6 +44,30 @@ type FlowStepName =
   | 'fail'
   | 'edit';
 
+interface BrandColorInput {
+  key?: string;
+  service?: string;
+  value?: string;
+  domain?: string;
+  label?: string;
+}
+
+interface BrandColorSpec {
+  id: string;
+  hue: number;
+  primary: string;
+  primaryDark: string;
+  cardBg?: string;
+  cardBgDark?: string;
+  stopA: string;
+  stopB: string;
+  stopADark: string;
+  stopBDark: string;
+  fg: string;
+  fgDark: string;
+  needsDarkBorder?: boolean;
+}
+
 interface DialItemEntry {
   kind: 'single' | 'package' | 'plus';
   id: string;
@@ -51,7 +75,9 @@ interface DialItemEntry {
   title: string;
   subtitle: string;
   hue: number | null;
+  brand: BrandColorSpec | null;
   innerHues: [number, number] | null;
+  innerBrands: [BrandColorSpec | null, BrandColorSpec | null] | null;
   itemIds: string[];
   items: ContactItem[];
   contactItem?: ContactItem;
@@ -129,17 +155,63 @@ export interface SharedProfilePayload {
   }>;
 }
 
+type ThemeBase = 'white' | 'black';
+type ThemeTone = 'color' | 'mono';
+type ThemeModeKey = 'white-color' | 'white-mono' | 'black-color' | 'black-mono';
+type MenuView = 'history' | 'settings';
+
+interface ThemeModeSpec {
+  key: ThemeModeKey;
+  base: ThemeBase;
+  tone: ThemeTone;
+  label: string;
+  shortLabel: string;
+}
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const GX = 180;
 const GY = 380;
 const FLOOR = 712;
 const PMAX = 225;
 const REST = 700;
-const MH = 470;
+const MH = 580;
 const EMPTY_HUE = 255;
 
 const ONBOARDED_KEY = 'bump_share:onboarded:v1';
+const THEME_STORAGE_KEY = 'bump_share:theme:v1';
+const ADMIN_MODE_STORAGE_KEY = 'bump_share:admin_mode:v1';
 const CARD_HUE_PALETTE = [215, 150, 35, 330] as const;
+
+const THEME_MODES: readonly ThemeModeSpec[] = [
+  {
+    key: 'white-color',
+    base: 'white',
+    tone: 'color',
+    label: 'ホワイト × カラー',
+    shortLabel: 'ホワイト・カラー',
+  },
+  {
+    key: 'white-mono',
+    base: 'white',
+    tone: 'mono',
+    label: 'ホワイト × モノクロ',
+    shortLabel: 'ホワイト・モノクロ',
+  },
+  {
+    key: 'black-color',
+    base: 'black',
+    tone: 'color',
+    label: 'ブラック × カラー',
+    shortLabel: 'ブラック・カラー',
+  },
+  {
+    key: 'black-mono',
+    base: 'black',
+    tone: 'mono',
+    label: 'ブラック × モノクロ',
+    shortLabel: 'ブラック・モノクロ',
+  },
+];
 
 const ONBOARDING_SNS_PRESETS: readonly OnboardingSnsPreset[] = [
   {
@@ -175,6 +247,7 @@ const ONBOARDING_SNS_PRESETS: readonly OnboardingSnsPreset[] = [
     itemLabel: 'Discord',
     subLabel: 'discord.com',
     type: 'sns',
+    service: 'discord',
     defaultUrl: 'https://discord.com/users/',
   },
   {
@@ -255,46 +328,359 @@ function hueForOrderIndex(index: number): number {
   return CARD_HUE_PALETTE[safeIndex] ?? 215;
 }
 
-function resolvePackageHues(
+const BRAND_COLORS: Record<string, BrandColorSpec> = {
+  x: {
+    id: 'x',
+    hue: 203,
+    primary: '#14171A',
+    primaryDark: '#4A525C',
+    cardBg: '#14171A',
+    cardBgDark: '#23272D',
+    stopA: '#14171A',
+    stopB: '#2E343B',
+    stopADark: '#4F5864',
+    stopBDark: '#2C323B',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+    needsDarkBorder: true,
+  },
+  instagram: {
+    id: 'instagram',
+    hue: 335,
+    primary: '#E1306C',
+    primaryDark: '#F04E85',
+    cardBg: 'linear-gradient(180deg, #833AB4 0%, #FD1D1D 52%, #FCAF45 100%)',
+    cardBgDark: 'linear-gradient(180deg, #9A4AD1 0%, #FF3838 52%, #FFBE5E 100%)',
+    stopA: '#833AB4',
+    stopB: '#FCAF45',
+    stopADark: '#9A4AD1',
+    stopBDark: '#FFBE5E',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+  },
+  line: {
+    id: 'line',
+    hue: 142,
+    primary: '#06C755',
+    primaryDark: '#12D964',
+    stopA: '#06C755',
+    stopB: '#04A646',
+    stopADark: '#17E06B',
+    stopBDark: '#06B84F',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+  },
+  youtube: {
+    id: 'youtube',
+    hue: 0,
+    primary: '#FF0000',
+    primaryDark: '#FF2A2A',
+    stopA: '#FF0000',
+    stopB: '#CC0000',
+    stopADark: '#FF3333',
+    stopBDark: '#D91414',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+  },
+  tiktok: {
+    id: 'tiktok',
+    hue: 349,
+    primary: '#FE2C55',
+    primaryDark: '#FF476B',
+    cardBg: 'linear-gradient(160deg, #25F4EE 0%, #111111 22%, #111111 78%, #FE2C55 100%)',
+    cardBgDark: 'linear-gradient(160deg, #25F4EE 0%, #161619 22%, #161619 78%, #FE2C55 100%)',
+    stopA: '#25F4EE',
+    stopB: '#FE2C55',
+    stopADark: '#25F4EE',
+    stopBDark: '#FE2C55',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+    needsDarkBorder: true,
+  },
+  github: {
+    id: 'github',
+    hue: 213,
+    primary: '#24292F',
+    primaryDark: '#48515C',
+    cardBg: '#24292F',
+    cardBgDark: '#2D333B',
+    stopA: '#24292F',
+    stopB: '#3B434C',
+    stopADark: '#57606A',
+    stopBDark: '#32383F',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+    needsDarkBorder: true,
+  },
+  discord: {
+    id: 'discord',
+    hue: 235,
+    primary: '#5865F2',
+    primaryDark: '#7280FF',
+    stopA: '#5865F2',
+    stopB: '#4752C4',
+    stopADark: '#7986FF',
+    stopBDark: '#5865F2',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+  },
+  bereal: {
+    id: 'bereal',
+    hue: 0,
+    primary: '#000000',
+    primaryDark: '#444448',
+    cardBg: '#000000',
+    cardBgDark: '#1A1A1D',
+    stopA: '#000000',
+    stopB: '#262626',
+    stopADark: '#525258',
+    stopBDark: '#2A2A2E',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+    needsDarkBorder: true,
+  },
+  facebook: {
+    id: 'facebook',
+    hue: 214,
+    primary: '#1877F2',
+    primaryDark: '#3B8DF6',
+    stopA: '#1877F2',
+    stopB: '#0D65D9',
+    stopADark: '#4595FF',
+    stopBDark: '#1877F2',
+    fg: '#ffffff',
+    fgDark: '#ffffff',
+  },
+};
+
+function resolveBrandColor(input: BrandColorInput): BrandColorSpec | null {
+  const svc = (input.service || input.key || '').trim().toLowerCase();
+  if (svc) {
+    if (svc === 'x' || svc === 'twitter') return BRAND_COLORS.x!;
+    if (svc === 'instagram' || svc === 'insta') return BRAND_COLORS.instagram!;
+    if (svc === 'line') return BRAND_COLORS.line!;
+    if (svc === 'youtube' || svc === 'yt') return BRAND_COLORS.youtube!;
+    if (svc === 'tiktok') return BRAND_COLORS.tiktok!;
+    if (svc === 'github') return BRAND_COLORS.github!;
+    if (svc === 'discord') return BRAND_COLORS.discord!;
+    if (svc === 'bereal') return BRAND_COLORS.bereal!;
+    if (svc === 'facebook' || svc === 'fb') return BRAND_COLORS.facebook!;
+  }
+
+  const rawHost = (input.domain || hostOf(input.value || '')).toLowerCase().replace(/^(www|m|mobile)\./, '');
+  if (rawHost) {
+    if (rawHost === 'x.com' || rawHost.endsWith('.x.com') || rawHost === 'twitter.com' || rawHost.endsWith('.twitter.com') || rawHost === 't.co') {
+      return BRAND_COLORS.x!;
+    }
+    if (rawHost === 'instagram.com' || rawHost.endsWith('.instagram.com') || rawHost === 'instagr.am') {
+      return BRAND_COLORS.instagram!;
+    }
+    if (rawHost === 'line.me' || rawHost.endsWith('.line.me') || rawHost === 'lin.ee') {
+      return BRAND_COLORS.line!;
+    }
+    if (rawHost === 'youtube.com' || rawHost.endsWith('.youtube.com') || rawHost === 'youtu.be') {
+      return BRAND_COLORS.youtube!;
+    }
+    if (rawHost === 'tiktok.com' || rawHost.endsWith('.tiktok.com')) {
+      return BRAND_COLORS.tiktok!;
+    }
+    if (rawHost === 'github.com' || rawHost.endsWith('.github.com') || rawHost.endsWith('.github.io')) {
+      return BRAND_COLORS.github!;
+    }
+    if (rawHost === 'discord.com' || rawHost.endsWith('.discord.com') || rawHost === 'discord.gg' || rawHost === 'discordapp.com') {
+      return BRAND_COLORS.discord!;
+    }
+    if (rawHost === 'bere.al' || rawHost.endsWith('.bere.al') || rawHost === 'bereal.com') {
+      return BRAND_COLORS.bereal!;
+    }
+    if (rawHost === 'facebook.com' || rawHost.endsWith('.facebook.com') || rawHost === 'fb.com' || rawHost === 'fb.me') {
+      return BRAND_COLORS.facebook!;
+    }
+  }
+
+  const label = (input.label || '').trim().toLowerCase();
+  if (label) {
+    if (label === 'x' || /^(x|twitter)([\s(（]|$)/i.test(label)) return BRAND_COLORS.x!;
+    if (label.includes('instagram') || label.includes('インスタ')) return BRAND_COLORS.instagram!;
+    if (/(^|\s)line($|\s)/i.test(label) || label.includes('ライン')) return BRAND_COLORS.line!;
+    if (label.includes('youtube')) return BRAND_COLORS.youtube!;
+    if (label.includes('tiktok')) return BRAND_COLORS.tiktok!;
+    if (label.includes('github')) return BRAND_COLORS.github!;
+    if (label.includes('discord')) return BRAND_COLORS.discord!;
+    if (label.includes('bereal') || label.includes('be real')) return BRAND_COLORS.bereal!;
+    if (label.includes('facebook')) return BRAND_COLORS.facebook!;
+  }
+
+  return null;
+}
+
+function brandPrimaryCss(brand: BrandColorSpec): string {
+  return themeBase === 'black' ? brand.primaryDark : brand.primary;
+}
+
+function brandCardBgCss(brand: BrandColorSpec): string {
+  if (themeBase === 'black') {
+    return brand.cardBgDark ?? brand.primaryDark;
+  }
+  return brand.cardBg ?? brand.primary;
+}
+
+function brandStopACss(brand: BrandColorSpec): string {
+  return themeBase === 'black' ? brand.stopADark : brand.stopA;
+}
+
+function brandStopBCss(brand: BrandColorSpec): string {
+  return themeBase === 'black' ? brand.stopBDark : brand.stopB;
+}
+
+function brandFgCss(brand: BrandColorSpec): string {
+  return themeBase === 'black' ? brand.fgDark : brand.fg;
+}
+
+function parseHexOrHslToRgb(color: string): [number, number, number] | null {
+  const c = color.trim();
+  const hexMatch = /^#([0-9a-f]{6})$/i.exec(c);
+  if (hexMatch) {
+    const n = parseInt(hexMatch[1]!, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  const hslMatch = /^hsl\(\s*([0-9.]+)\s+([0-9.]+)%\s+([0-9.]+)%\s*\)$/i.exec(c);
+  if (hslMatch) {
+    const h = (((Number(hslMatch[1]) % 360) + 360) % 360) / 360;
+    const s = clamp(Number(hslMatch[2]) / 100, 0, 1);
+    const l = clamp(Number(hslMatch[3]) / 100, 0, 1);
+    if (s === 0) {
+      const g = Math.round(l * 255);
+      return [g, g, g];
+    }
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const hue2rgb = (t0: number): number => {
+      let t = t0;
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    return [
+      Math.round(hue2rgb(h + 1 / 3) * 255),
+      Math.round(hue2rgb(h) * 255),
+      Math.round(hue2rgb(h - 1 / 3) * 255),
+    ];
+  }
+  return null;
+}
+
+function resolveColorToSvgStop(color: string, fallbackHue: number): string {
+  if (color.includes('var(--ringL)')) {
+    const ringL = themeBase === 'black' ? 68 : 55;
+    return color.replace('var(--ringL)', `${ringL}%`);
+  }
+  return color || `hsl(${fallbackHue} 72% 55%)`;
+}
+
+function lerpRgbCss(colorA: string, colorB: string, t: number, fallbackHue: number): string {
+  const resolvedA = resolveColorToSvgStop(colorA, fallbackHue);
+  const resolvedB = resolveColorToSvgStop(colorB, fallbackHue);
+  const rgbA = parseHexOrHslToRgb(resolvedA);
+  const rgbB = parseHexOrHslToRgb(resolvedB);
+  if (!rgbA || !rgbB) {
+    return t < 0.5 ? resolvedA : resolvedB;
+  }
+  const r = Math.round(rgbA[0] + (rgbB[0] - rgbA[0]) * t);
+  const g = Math.round(rgbA[1] + (rgbB[1] - rgbA[1]) * t);
+  const b = Math.round(rgbA[2] + (rgbB[2] - rgbA[2]) * t);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function primaryCssForBrandOrHue(brand: BrandColorSpec | null, hue: number, sat = 70): string {
+  if (themeTone === 'mono') {
+    return themedAccentCss(hue, sat);
+  }
+  if (brand) {
+    return brandPrimaryCss(brand);
+  }
+  return themedAccentCss(hue, sat);
+}
+
+function resolvePackageColors(
   resolvedItems: ContactItem[],
   fallbackIdx: number,
   itemHueById: Map<string, number>,
-  prevHues: [number, number] | null,
-): [number, number] {
-  let colorA: number;
-  let colorB: number;
+  itemBrandById: Map<string, BrandColorSpec | null>,
+  prevSig: [string, string] | null,
+): {
+  hues: [number, number];
+  brands: [BrandColorSpec | null, BrandColorSpec | null];
+  sig: [string, string];
+} {
+  let hueA: number;
+  let hueB: number;
+  let brandA: BrandColorSpec | null = null;
+  let brandB: BrandColorSpec | null = null;
 
   if (resolvedItems.length === 0) {
-    colorA = hueForOrderIndex(fallbackIdx);
-    colorB = (colorA + 45) % 360;
+    hueA = hueForOrderIndex(fallbackIdx);
+    hueB = (hueA + 45) % 360;
   } else if (resolvedItems.length === 1) {
-    colorA = itemHueById.get(resolvedItems[0]!.id) ?? hueForOrderIndex(fallbackIdx);
-    colorB = (colorA + 45) % 360;
+    const first = resolvedItems[0]!;
+    brandA = itemBrandById.get(first.id) ?? null;
+    hueA = itemHueById.get(first.id) ?? hueForOrderIndex(fallbackIdx);
+    brandB = brandA;
+    hueB = brandA ? brandA.hue : (hueA + 45) % 360;
   } else {
-    colorA = itemHueById.get(resolvedItems[0]!.id) ?? hueForOrderIndex(0);
-    let secondHue: number | null = null;
+    const first = resolvedItems[0]!;
+    brandA = itemBrandById.get(first.id) ?? null;
+    hueA = itemHueById.get(first.id) ?? hueForOrderIndex(0);
+    const sigA = brandA ? `b:${brandA.id}` : `h:${hueA}`;
+
+    let foundSecond = false;
+    hueB = (hueA + 45) % 360;
     for (let i = 1; i < resolvedItems.length; i += 1) {
-      const candidate = itemHueById.get(resolvedItems[i]!.id);
-      if (candidate !== undefined && candidate !== colorA) {
-        secondHue = candidate;
+      const cand = resolvedItems[i]!;
+      const candBrand = itemBrandById.get(cand.id) ?? null;
+      const candHue = itemHueById.get(cand.id) ?? hueForOrderIndex(i);
+      const candSig = candBrand ? `b:${candBrand.id}` : `h:${candHue}`;
+      if (candSig !== sigA) {
+        brandB = candBrand;
+        hueB = candHue;
+        foundSecond = true;
         break;
       }
     }
-    colorB = secondHue ?? (colorA + 45) % 360;
-  }
-
-  let topHue = colorA;
-  let bottomHue = colorB;
-
-  if (prevHues !== null) {
-    const [prevTop, prevBottom] = prevHues;
-    if (topHue === prevTop || bottomHue === prevBottom) {
-      topHue = colorB;
-      bottomHue = colorA;
+    if (!foundSecond) {
+      brandB = brandA;
+      hueB = brandA ? brandA.hue : (hueA + 45) % 360;
     }
   }
 
-  return [topHue, bottomHue];
+  let topHue = hueA;
+  let bottomHue = hueB;
+  let topBrand = brandA;
+  let bottomBrand = brandB;
+  let sigTop = topBrand ? `b:${topBrand.id}` : `h:${topHue}`;
+  let sigBottom = bottomBrand ? `b:${bottomBrand.id}` : `h:${bottomHue}`;
+
+  if (prevSig !== null && sigTop !== sigBottom) {
+    const [prevTop, prevBottom] = prevSig;
+    if (sigTop === prevTop || sigBottom === prevBottom) {
+      topHue = hueB;
+      bottomHue = hueA;
+      topBrand = brandB;
+      bottomBrand = brandA;
+      const tmp = sigTop;
+      sigTop = sigBottom;
+      sigBottom = tmp;
+    }
+  }
+
+  return {
+    hues: [topHue, bottomHue],
+    brands: [topBrand, bottomBrand],
+    sig: [sigTop, sigBottom],
+  };
 }
 
 function isOnboarded(): boolean {
@@ -343,13 +729,81 @@ function formatDate(iso: string): string {
   }
 }
 
-function encodeUtf8Base64Url(input: string): string {
-  const bytes = new TextEncoder().encode(input);
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]!);
+function loadThemePreference(): { base: ThemeBase; tone: ThemeTone } {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(THEME_STORAGE_KEY);
+      if (raw) {
+        const matched = THEME_MODES.find((m) => m.key === raw);
+        if (matched) {
+          return { base: matched.base, tone: matched.tone };
+        }
+        const parsed = JSON.parse(raw) as { base?: unknown; tone?: unknown };
+        const base: ThemeBase = parsed.base === 'black' ? 'black' : 'white';
+        const tone: ThemeTone = parsed.tone === 'mono' ? 'mono' : 'color';
+        return { base, tone };
+      }
+    }
+  } catch {
+    // ignore storage restriction
   }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const prefersDark =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-color-scheme: dark)').matches;
+  return { base: prefersDark ? 'black' : 'white', tone: 'color' };
+}
+
+function saveThemePreference(base: ThemeBase, tone: ThemeTone): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(THEME_STORAGE_KEY, `${base}-${tone}`);
+    }
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+function loadAdminMode(): boolean {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      return localStorage.getItem(ADMIN_MODE_STORAGE_KEY) === '1';
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return false;
+}
+
+function saveAdminMode(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(ADMIN_MODE_STORAGE_KEY, enabled ? '1' : '0');
+    }
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+function monoLightnessForHue(hue: number, base: ThemeBase): number {
+  const paletteIdx = CARD_HUE_PALETTE.indexOf(
+    (((Math.round(hue) % 360) + 360) % 360) as (typeof CARD_HUE_PALETTE)[number],
+  );
+  const bucket = paletteIdx >= 0 ? paletteIdx : Math.abs(Math.round(hue)) % 4;
+  if (base === 'black') {
+    const blackShades = [90, 78, 66, 84] as const;
+    return blackShades[bucket] ?? 82;
+  }
+  const whiteShades = [14, 26, 38, 20] as const;
+  return whiteShades[bucket] ?? 24;
+}
+
+function themedAccentCss(hue: number, sat = 70): string {
+  const norm = ((Math.round(hue) % 360) + 360) % 360;
+  if (themeTone === 'mono') {
+    return `hsl(0 0% ${monoLightnessForHue(norm, themeBase)}%)`;
+  }
+  return `hsl(${norm} ${sat}% var(--ringL))`;
 }
 
 function decodeUtf8Base64Url(encoded: string): string {
@@ -665,7 +1119,11 @@ let closeEditorAfterSave = false;
 let pendingEditorToast: string | null = null;
 let isBulkSavingOnboarding = false;
 let onboardingSaveError: ErrorCode | null = null;
-let themeOverride: 'system' | 'light' | 'dark' = 'system';
+const initialTheme = loadThemePreference();
+let themeBase: ThemeBase = initialTheme.base;
+let themeTone: ThemeTone = initialTheme.tone;
+let adminMode = loadAdminMode();
+let menuView: MenuView = 'history';
 let pendingRestoredToast: string | null = null;
 let zoomGuardsBound = false;
 
@@ -733,9 +1191,19 @@ let plabEl!: HTMLSpanElement;
 let pdotEl!: HTMLDivElement;
 let menuScrimEl!: HTMLDivElement;
 let menuSheetEl!: HTMLDivElement;
+let menuCloseTriggerEl!: HTMLButtonElement;
+let menuViewHistoryEl!: HTMLDivElement;
+let menuViewSettingsEl!: HTMLDivElement;
 let menuScrollEl!: HTMLDivElement;
-let menuCloseDomeEl!: HTMLDivElement;
+let menuSettingsScrollEl!: HTMLDivElement;
 let themeBtnEl!: HTMLButtonElement;
+let themeBtnLabelEl!: HTMLSpanElement;
+let menuSettingsBtnEl!: HTMLButtonElement;
+let settingsThemeBtns: HTMLButtonElement[] = [];
+let adminToggleInput!: HTMLInputElement;
+let settingsModeValEl!: HTMLSpanElement;
+let settingsDataCountEl!: HTMLSpanElement;
+let settingsAdminOnlyEls: HTMLElement[] = [];
 
 let editEl!: HTMLDivElement;
 let edCardEl!: HTMLDivElement;
@@ -789,7 +1257,6 @@ let sFlyFt1!: SVGRectElement;
 let sFlyFt2!: SVGRectElement;
 let sFailStem!: SVGGElement;
 let sFailDot!: SVGGElement;
-let sFailShadow!: SVGEllipseElement;
 let sConfirmTitle!: SVGTextElement;
 let sConfirmEmoji!: SVGTextElement;
 let sConfirmCode!: SVGTextElement;
@@ -822,6 +1289,8 @@ let recvCardsTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingRecvReveal = false;
 let backendReceiveTriggered = false;
 let lockedSendColors: [number, number] | null = null;
+let lockedSendBrands: [BrandColorSpec | null, BrandColorSpec | null] | null = null;
+let lockedSendSingleBrand: BrandColorSpec | null = null;
 let lockedSendIsEmpty = false;
 let historyModalOpen = false;
 const expandedHistoryIds = new Set<string>();
@@ -865,7 +1334,6 @@ let onSel = false;
 let pullOn = false;
 let pullDrag: PullDragState | null = null;
 let downCard: HTMLElement | null = null;
-let lastTap = { t: 0, i: -1, m: -1 };
 let dnDy = 0;
 let rotS: Array<{ t: number; p: number }> = [];
 let menuOpen = false;
@@ -975,6 +1443,10 @@ function lerpHue(h1: number, h2: number, t: number): number {
 }
 
 function resolveHueForSafeLink(link: SafeLink, fallbackIdx: number): number {
+  const brand = resolveBrandColor({ domain: link.domain, value: link.value, label: link.label });
+  if (brand) {
+    return brand.hue;
+  }
   if (
     typeof link.hue === 'number' &&
     Number.isFinite(link.hue) &&
@@ -994,64 +1466,220 @@ function resolveHueForSafeLink(link: SafeLink, fallbackIdx: number): number {
   return CARD_HUE_PALETTE[paletteIdx] ?? hueForOrderIndex(fallbackIdx);
 }
 
-function resolveReceivedHues(links: SafeLink[]): [number, number] {
+function resolveReceivedVisual(links: SafeLink[]): {
+  hues: [number, number];
+  brands: [BrandColorSpec | null, BrandColorSpec | null];
+  singleBrand: BrandColorSpec | null;
+} {
   if (links.length === 0) {
-    return [EMPTY_HUE, EMPTY_HUE];
+    return { hues: [EMPTY_HUE, EMPTY_HUE], brands: [null, null], singleBrand: null };
   }
-  const firstHue = resolveHueForSafeLink(links[0]!, 0);
+  const firstLink = links[0]!;
+  const firstBrand = resolveBrandColor({
+    domain: firstLink.domain,
+    value: firstLink.value,
+    label: firstLink.label,
+  });
+  const firstHue = resolveHueForSafeLink(firstLink, 0);
   if (links.length === 1) {
-    return [firstHue, firstHue];
+    return {
+      hues: [firstHue, firstHue],
+      brands: [firstBrand, firstBrand],
+      singleBrand: firstBrand,
+    };
   }
+  const firstSig = firstBrand ? `b:${firstBrand.id}` : `h:${firstHue}`;
+  let secondBrand: BrandColorSpec | null = null;
   let secondHue: number | null = null;
   for (let i = 1; i < links.length; i += 1) {
-    const candidate = resolveHueForSafeLink(links[i]!, i);
-    if (candidate !== firstHue) {
-      secondHue = candidate;
+    const cand = links[i]!;
+    const candBrand = resolveBrandColor({
+      domain: cand.domain,
+      value: cand.value,
+      label: cand.label,
+    });
+    const candHue = resolveHueForSafeLink(cand, i);
+    const candSig = candBrand ? `b:${candBrand.id}` : `h:${candHue}`;
+    if (candSig !== firstSig) {
+      secondBrand = candBrand;
+      secondHue = candHue;
       break;
     }
   }
-  return [firstHue, secondHue ?? (firstHue + 45) % 360];
+  return {
+    hues: [firstHue, secondHue ?? (firstBrand ? firstBrand.hue : (firstHue + 45) % 360)],
+    brands: [firstBrand, secondHue !== null ? secondBrand : firstBrand],
+    singleBrand: null,
+  };
 }
 
-function setHue(h: number, secondHue?: number): void {
+function setHue(
+  h: number,
+  secondHue?: number,
+  brandStopA?: string | null,
+  brandStopB?: string | null,
+): void {
   const h1 = ((Math.round(h) % 360) + 360) % 360;
   const h2 = secondHue !== undefined ? ((Math.round(secondHue) % 360) + 360) % 360 : h1;
   HH = h1;
   phoneEl.style.setProperty('--h', String(h1));
-  const L: Array<[number, number, number]> = [
-    [0, 88, 82],
-    [0.18, 76, 78],
-    [0.4, 58, 76],
-    [0.55, 52, 78],
-    [0.72, 48, 76],
-    [0.86, 46, 80],
-    [1, 42, 84],
-  ];
+  const isMono = themeTone === 'mono';
+  const useCustomStops = !isMono && Boolean(brandStopA);
+  const stopA = brandStopA ?? `hsl(${h1} 72% 55%)`;
+  const stopB = brandStopB ?? stopA;
+
+  const L: Array<[number, number, number]> = isMono
+    ? themeBase === 'black'
+      ? [
+          [0, 92, 0],
+          [0.18, 82, 0],
+          [0.4, 70, 0],
+          [0.55, 60, 0],
+          [0.72, 50, 0],
+          [0.86, 42, 0],
+          [1, 34, 0],
+        ]
+      : [
+          [0, 74, 0],
+          [0.18, 60, 0],
+          [0.4, 44, 0],
+          [0.55, 34, 0],
+          [0.72, 26, 0],
+          [0.86, 20, 0],
+          [1, 14, 0],
+        ]
+    : [
+        [0, 88, 82],
+        [0.18, 76, 78],
+        [0.4, 58, 76],
+        [0.55, 52, 78],
+        [0.72, 48, 76],
+        [0.86, 46, 80],
+        [1, 42, 84],
+      ];
   const lg = svgEl.querySelector('#lg');
   if (lg) {
     const ls = lg.children;
     for (let i = 0; i < ls.length && i < L.length; i += 1) {
-      const [t, lVal, sVal] = L[i]!;
-      const mixT = clamp((t - 0.2) / 0.7, 0, 1);
-      const hue = lerpHue(h1, h2, mixT);
-      ls[i]!.setAttribute('stop-color', `hsl(${hue.toFixed(0)} ${sVal}% ${lVal}%)`);
+      if (useCustomStops) {
+        const mixT = i / Math.max(1, L.length - 1);
+        ls[i]!.setAttribute('stop-color', lerpRgbCss(stopA, stopB, mixT, h1));
+      } else {
+        const [t, lVal, sVal] = L[i]!;
+        const mixT = clamp((t - 0.2) / 0.7, 0, 1);
+        const hue = lerpHue(h1, h2, mixT);
+        ls[i]!.setAttribute('stop-color', `hsl(${hue.toFixed(0)} ${sVal}% ${lVal}%)`);
+      }
     }
   }
-  const G: Array<[number, number, number]> = [
-    [h1, 74, 56],
-    [h1, 74, 54],
-    [lerpHue(h1, h2, 0.5), 74, 52],
-    [h2, 74, 52],
-    [h2, 74, 56],
-  ];
+  const G: Array<[number, number, number]> = isMono
+    ? [
+        [0, 0, monoLightnessForHue(h1, themeBase)],
+        [0, 0, monoLightnessForHue(h1, themeBase)],
+        [
+          0,
+          0,
+          Math.round(
+            (monoLightnessForHue(h1, themeBase) + monoLightnessForHue(h2, themeBase)) / 2,
+          ),
+        ],
+        [0, 0, monoLightnessForHue(h2, themeBase)],
+        [0, 0, monoLightnessForHue(h2, themeBase)],
+      ]
+    : [
+        [h1, 74, 56],
+        [h1, 74, 54],
+        [lerpHue(h1, h2, 0.5), 74, 52],
+        [h2, 74, 52],
+        [h2, 74, 56],
+      ];
   const gg = svgEl.querySelector('#gg');
   if (gg) {
     const gs = gg.children;
     for (let j = 0; j < gs.length && j < G.length; j += 1) {
-      const [gh, gsVal, glVal] = G[j]!;
-      gs[j]!.setAttribute('stop-color', `hsl(${gh.toFixed(0)} ${gsVal}% ${glVal}%)`);
+      if (useCustomStops) {
+        const mixT = j / Math.max(1, G.length - 1);
+        gs[j]!.setAttribute('stop-color', lerpRgbCss(stopA, stopB, mixT, h1));
+      } else {
+        const [gh, gsVal, glVal] = G[j]!;
+        gs[j]!.setAttribute('stop-color', `hsl(${gh.toFixed(0)} ${gsVal}% ${glVal}%)`);
+      }
     }
   }
+}
+
+function applyAccentStyling(
+  hues: [number, number],
+  brands: [BrandColorSpec | null, BrandColorSpec | null] | null,
+  singleBrand: BrandColorSpec | null,
+  isPackage: boolean,
+): void {
+  const [topHue, bottomHue] = hues;
+  const sat = isPackage ? 72 : 70;
+  const isMono = themeTone === 'mono';
+
+  if (isMono) {
+    const sel = themedAccentCss(topHue, 70);
+    const selA = themedAccentCss(topHue, sat);
+    const selB = themedAccentCss(bottomHue, sat);
+    setHue(topHue, bottomHue);
+    phoneEl.style.setProperty('--sel', sel);
+    phoneEl.style.setProperty('--sel-a', selA);
+    phoneEl.style.setProperty('--sel-b', selB);
+    phoneEl.style.removeProperty('--sel-bg');
+    phoneEl.style.removeProperty('--sel-fg');
+    phoneEl.style.removeProperty('--selc');
+    pbarEl.style.boxShadow = '';
+    return;
+  }
+
+  if (singleBrand) {
+    const sel = brandPrimaryCss(singleBrand);
+    const selA = brandStopACss(singleBrand);
+    const selB = brandStopBCss(singleBrand);
+    setHue(singleBrand.hue, singleBrand.hue, selA, selB);
+    phoneEl.style.setProperty('--sel', sel);
+    phoneEl.style.setProperty('--sel-a', selA);
+    phoneEl.style.setProperty('--sel-b', selB);
+    phoneEl.style.setProperty('--sel-bg', brandCardBgCss(singleBrand));
+    phoneEl.style.setProperty('--sel-fg', brandFgCss(singleBrand));
+    phoneEl.style.setProperty('--selc', `color-mix(in srgb, ${sel} 18%, var(--p-bg))`);
+    pbarEl.style.boxShadow =
+      themeBase === 'black' && singleBrand.needsDarkBorder
+        ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.26)'
+        : '';
+    return;
+  }
+
+  const brandA = brands?.[0] ?? null;
+  const brandB = brands?.[1] ?? null;
+  const hasAnyBrand = Boolean(brandA || brandB);
+  const sel = primaryCssForBrandOrHue(brandA, topHue, 70);
+  const selA = brandA ? brandPrimaryCss(brandA) : themedAccentCss(topHue, sat);
+  const selB = brandB
+    ? brandB === brandA
+      ? brandStopBCss(brandB)
+      : brandPrimaryCss(brandB)
+    : themedAccentCss(bottomHue, sat);
+
+  setHue(topHue, bottomHue, hasAnyBrand ? selA : null, hasAnyBrand ? selB : null);
+  phoneEl.style.setProperty('--sel', sel);
+  phoneEl.style.setProperty('--sel-a', selA);
+  phoneEl.style.setProperty('--sel-b', selB);
+  phoneEl.style.removeProperty('--sel-bg');
+  if (hasAnyBrand) {
+    phoneEl.style.setProperty('--sel-fg', '#ffffff');
+    phoneEl.style.setProperty('--selc', `color-mix(in srgb, ${sel} 18%, var(--p-bg))`);
+  } else {
+    phoneEl.style.removeProperty('--sel-fg');
+    phoneEl.style.removeProperty('--selc');
+  }
+  const bothDark = Boolean(
+    themeBase === 'black' &&
+      brandA?.needsDarkBorder &&
+      (!brandB || brandB.needsDarkBorder),
+  );
+  pbarEl.style.boxShadow = bothDark ? 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.24)' : '';
 }
 
 function fitStage(): void {
@@ -1066,23 +1694,95 @@ function fitStage(): void {
   stageRootEl.style.transform = `translate(${offsetX.toFixed(2)}px, ${offsetY.toFixed(2)}px) scale(${HS.toFixed(4)})`;
 }
 
+function currentThemeKey(): ThemeModeKey {
+  return `${themeBase}-${themeTone}` as ThemeModeKey;
+}
+
 function applyThemeMode(): void {
   if (!mounted) {
     return;
   }
   const root = document.documentElement;
-  if (themeOverride === 'system') {
-    root.removeAttribute('data-theme');
-    phoneEl.removeAttribute('data-mode');
-    themeBtnEl.textContent = 'テーマ: 自動';
-  } else if (themeOverride === 'dark') {
-    root.setAttribute('data-theme', 'dark');
-    phoneEl.setAttribute('data-mode', 'dark');
-    themeBtnEl.textContent = 'テーマ: ダーク';
-  } else {
-    root.setAttribute('data-theme', 'light');
-    phoneEl.setAttribute('data-mode', 'light');
-    themeBtnEl.textContent = 'テーマ: ライト';
+  const modeAttr = themeBase === 'black' ? 'dark' : 'light';
+  const key = currentThemeKey();
+
+  root.setAttribute('data-theme', modeAttr);
+  root.setAttribute('data-theme-base', themeBase);
+  root.setAttribute('data-theme-tone', themeTone);
+
+  phoneEl.setAttribute('data-mode', modeAttr);
+  phoneEl.setAttribute('data-theme-base', themeBase);
+  phoneEl.setAttribute('data-theme-tone', themeTone);
+
+  const spec = THEME_MODES.find((m) => m.key === key) ?? THEME_MODES[0]!;
+  themeBtnLabelEl.textContent = spec.shortLabel;
+
+  settingsThemeBtns.forEach((btn) => {
+    const active = btn.dataset.themeKey === key;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+
+  // テーマ切替に合わせてダイヤルカード・アクセント・SVG グラデーションを即座に再計算
+  if (modes[currentModeIndex]!.items.length > 0) {
+    buildWheelCards(currentModeIndex);
+    applyDeploy();
+  }
+  if (lockedSendColors !== null) {
+    if (lockedSendIsEmpty) {
+      setHue(EMPTY_HUE, EMPTY_HUE);
+    } else {
+      applyAccentStyling(
+        lockedSendColors,
+        lockedSendBrands,
+        lockedSendSingleBrand,
+        Boolean(lockedSendBrands && !lockedSendSingleBrand),
+      );
+    }
+  } else if (modes[currentModeIndex]!.items.length > 0) {
+    updSel(true);
+  }
+  if (onboardingOpen) {
+    renderOnboardingChoices();
+  }
+}
+
+function setThemePreference(base: ThemeBase, tone: ThemeTone): void {
+  themeBase = base;
+  themeTone = tone;
+  saveThemePreference(base, tone);
+  applyThemeMode();
+}
+
+function cycleThemePreference(): void {
+  const curKey = currentThemeKey();
+  const idx = THEME_MODES.findIndex((m) => m.key === curKey);
+  const next = THEME_MODES[(idx + 1) % THEME_MODES.length] ?? THEME_MODES[0]!;
+  setThemePreference(next.base, next.tone);
+}
+
+function updateSettingsInfo(): void {
+  if (!mounted) {
+    return;
+  }
+  adminToggleInput.checked = adminMode;
+  settingsModeValEl.textContent = adminMode ? '管理者モード' : '通常モード';
+  settingsDataCountEl.textContent = `リンク ${currentItems.length}件 ・ パッケージ ${currentTemplates.length}件 ・ 履歴 ${currentHistory.length}件`;
+  settingsAdminOnlyEls.forEach((el) => {
+    el.classList.toggle('on', adminMode);
+  });
+}
+
+function setMenuView(view: MenuView): void {
+  menuView = view;
+  if (!mounted) {
+    return;
+  }
+  menuViewHistoryEl.classList.toggle('active', view === 'history');
+  menuViewSettingsEl.classList.toggle('active', view === 'settings');
+  if (view === 'settings') {
+    updateSettingsInfo();
+    menuSettingsScrollEl.scrollTop = 0;
   }
 }
 
@@ -1093,19 +1793,24 @@ function applyThemeMode(): void {
 function buildModeEntries(): void {
   const byId = new Map(currentItems.map((it) => [it.id, it]));
   const itemHueById = new Map<string, number>();
+  const itemBrandById = new Map<string, BrandColorSpec | null>();
 
-  // Mode 0: Single links (narrow bars) — 追加順パレット [215, 150, 35, 330] 循環
+  // Mode 0: Single links (narrow bars) — 主要SNSはブランドカラー優先、一般URLは追加順パレット循環
   const singleEntries: DialItemEntry[] = currentItems.map((item, idx) => {
-    const hue = hueForOrderIndex(idx);
+    const brand = resolveBrandColor({ value: item.value, label: item.label });
+    const hue = brand ? brand.hue : hueForOrderIndex(idx);
     itemHueById.set(item.id, hue);
+    itemBrandById.set(item.id, brand);
     return {
       kind: 'single',
       id: item.id,
       label: String(idx + 1),
       title: item.label,
-      subtitle: hostOf(item.value) || item.value,
+      subtitle: `${hostOf(item.value) || item.value} ・ タップで編集`,
       hue,
+      brand,
       innerHues: null,
+      innerBrands: null,
       itemIds: [item.id],
       items: [item],
       contactItem: item,
@@ -1116,31 +1821,36 @@ function buildModeEntries(): void {
     id: '__plus_single__',
     label: '+',
     title: 'リンクを追加 / 受信のみ',
-    subtitle: 'ダブルタップで追加 ・ ↑で受信のみ',
+    subtitle: 'タップで追加 ・ ↑で受信のみ',
     hue: null,
+    brand: null,
     innerHues: null,
+    innerBrands: null,
     itemIds: [],
     items: [],
   });
   modes[0].items = singleEntries;
 
-  // Mode 1: Packages / Presets (wide bars) — 内包リンク色から2色決定＋直前パッケージと色被り時は上下反転
-  let prevPkgHues: [number, number] | null = null;
+  // Mode 1: Packages / Presets (wide bars) — 内包SNSブランドカラー／パレット色から2色自動生成
+  let prevPkgSig: [string, string] | null = null;
   const pkgEntries: DialItemEntry[] = currentTemplates.map((tpl, idx) => {
     const resolved = tpl.itemIds
       .map((id) => byId.get(id))
       .filter((it): it is ContactItem => Boolean(it));
-    const [topHue, bottomHue] = resolvePackageHues(resolved, idx, itemHueById, prevPkgHues);
-    prevPkgHues = [topHue, bottomHue];
+    const pkgColors = resolvePackageColors(resolved, idx, itemHueById, itemBrandById, prevPkgSig);
+    prevPkgSig = pkgColors.sig;
+    const [topHue, bottomHue] = pkgColors.hues;
     const shortLabel = tpl.name.length <= 5 ? tpl.name : `P${idx + 1}`;
     return {
       kind: 'package',
       id: tpl.id,
       label: shortLabel,
       title: tpl.name,
-      subtitle: `${resolved.length}件のリンクを一括送信`,
+      subtitle: `${resolved.length}件のリンク ・ タップで編集`,
       hue: topHue,
+      brand: null,
       innerHues: [topHue, bottomHue],
+      innerBrands: pkgColors.brands,
       itemIds: resolved.map((i) => i.id),
       items: resolved,
       template: tpl,
@@ -1151,9 +1861,11 @@ function buildModeEntries(): void {
     id: '__plus_pkg__',
     label: '+',
     title: 'パッケージ作成 / 受信のみ',
-    subtitle: 'ダブルタップで作成 ・ ↑で受信のみ',
+    subtitle: 'タップで作成 ・ ↑で受信のみ',
     hue: null,
+    brand: null,
     innerHues: null,
+    innerBrands: null,
     itemIds: [],
     items: [],
   });
@@ -1225,31 +1937,38 @@ function lockSendColors(entry: DialItemEntry): void {
   const inn = entry.innerHues;
   if (isEmpty) {
     lockedSendColors = [EMPTY_HUE, EMPTY_HUE];
+    lockedSendBrands = null;
+    lockedSendSingleBrand = null;
   } else if (inn) {
     lockedSendColors = [inn[0], inn[1]];
+    lockedSendBrands = entry.innerBrands;
+    lockedSendSingleBrand = null;
   } else {
     const h = entry.hue === null ? EMPTY_HUE : entry.hue;
     lockedSendColors = [h, h];
+    lockedSendBrands = null;
+    lockedSendSingleBrand = entry.brand;
   }
 
-  const [topHue, bottomHue] = lockedSendColors;
   phoneEl.toggleAttribute('data-empty', lockedSendIsEmpty);
-  setHue(topHue, bottomHue);
   if (lockedSendIsEmpty) {
+    setHue(EMPTY_HUE, EMPTY_HUE);
     phoneEl.style.removeProperty('--sel');
     phoneEl.style.setProperty('--sel-a', 'var(--sel)');
     phoneEl.style.setProperty('--sel-b', 'var(--sel)');
+    phoneEl.style.removeProperty('--sel-bg');
+    phoneEl.style.removeProperty('--sel-fg');
+    phoneEl.style.removeProperty('--selc');
+    pbarEl.style.boxShadow = '';
   } else {
-    phoneEl.style.setProperty('--sel', `hsl(${topHue} 70% var(--ringL))`);
-    if (inn) {
-      phoneEl.style.setProperty('--sel-a', `hsl(${topHue} 72% var(--ringL))`);
-      phoneEl.style.setProperty('--sel-b', `hsl(${bottomHue} 72% var(--ringL))`);
-    } else {
-      phoneEl.style.setProperty('--sel-a', `hsl(${topHue} 70% var(--ringL))`);
-      phoneEl.style.setProperty('--sel-b', `hsl(${bottomHue} 70% var(--ringL))`);
-    }
+    applyAccentStyling(
+      lockedSendColors,
+      lockedSendBrands,
+      lockedSendSingleBrand,
+      Boolean(inn),
+    );
   }
-  pairKey = `locked:${topHue},${bottomHue}:${lockedSendIsEmpty ? 1 : 0}`;
+  pairKey = `locked:${lockedSendColors[0]},${lockedSendColors[1]}:${lockedSendIsEmpty ? 1 : 0}`;
 }
 
 function updSel(force = false): void {
@@ -1265,20 +1984,35 @@ function updSel(force = false): void {
   const inn = entry.innerHues;
   refreshInfo(force);
   const innKey = inn ? `${inn[0]},${inn[1]}` : '';
-  const key = `${currentModeIndex}:${selIdx()}:${entry.id}:${h}:${innKey}`;
+  const brandKey = entry.brand
+    ? entry.brand.id
+    : entry.innerBrands
+      ? `${entry.innerBrands[0]?.id ?? ''},${entry.innerBrands[1]?.id ?? ''}`
+      : '';
+  const key = `${currentModeIndex}:${selIdx()}:${entry.id}:${h}:${innKey}:${brandKey}:${currentThemeKey()}`;
   if (h !== HH || key !== pairKey || force) {
-    setHue(h, inn ? inn[1] : h);
-  }
-  if (key !== pairKey || force) {
     pairKey = key;
-    phoneEl.style.setProperty('--sel-a', inn ? `hsl(${inn[0]} 72% var(--ringL))` : 'var(--sel)');
-    phoneEl.style.setProperty('--sel-b', inn ? `hsl(${inn[1]} 72% var(--ringL))` : 'var(--sel)');
+    if (entry.hue === null) {
+      setHue(EMPTY_HUE, EMPTY_HUE);
+      phoneEl.style.removeProperty('--sel');
+      phoneEl.style.setProperty('--sel-a', 'var(--sel)');
+      phoneEl.style.setProperty('--sel-b', 'var(--sel)');
+      phoneEl.style.removeProperty('--sel-bg');
+      phoneEl.style.removeProperty('--sel-fg');
+      phoneEl.style.removeProperty('--selc');
+      pbarEl.style.boxShadow = '';
+    } else if (inn) {
+      applyAccentStyling(inn, entry.innerBrands, null, true);
+    } else {
+      applyAccentStyling([h, h], null, entry.brand, false);
+    }
   }
 }
 
 function buildWheelCards(mi: number): void {
   dialWheelEl.innerHTML = '';
   const mode = modes[mi]!;
+  const isMono = themeTone === 'mono';
   cardElements = mode.items.map((item, i) => {
     const card = document.createElement('div');
     card.className = `card-item${mode.cardClass ? ` ${mode.cardClass}` : ''}`;
@@ -1286,13 +2020,50 @@ function buildWheelCards(mi: number): void {
     card.textContent = item.label;
     const h = item.hue;
     const inn = item.innerHues;
-    card.style.background =
-      h === null
-        ? 'var(--p-ol)'
-        : inn
-          ? `linear-gradient(180deg,hsl(${inn[0]} 72% var(--ringL)),hsl(${inn[1]} 72% var(--ringL)))`
-          : `hsl(${h} 70% var(--ringL))`;
-    card.style.color = h === null ? 'var(--p-on)' : 'var(--p-onpr)';
+    let bg: string;
+    let fg: string;
+    let shadow = '';
+
+    if (h === null) {
+      bg = 'var(--p-ol)';
+      fg = 'var(--p-on)';
+    } else if (isMono) {
+      bg = inn
+        ? `linear-gradient(180deg,${themedAccentCss(inn[0], 72)},${themedAccentCss(inn[1], 72)})`
+        : themedAccentCss(h, 70);
+      fg = 'var(--p-onpr)';
+    } else if (inn) {
+      const brandA = item.innerBrands?.[0] ?? null;
+      const brandB = item.innerBrands?.[1] ?? null;
+      const topCss = brandA ? brandPrimaryCss(brandA) : themedAccentCss(inn[0], 72);
+      const botCss = brandB
+        ? brandB === brandA
+          ? brandStopBCss(brandB)
+          : brandPrimaryCss(brandB)
+        : themedAccentCss(inn[1], 72);
+      bg = `linear-gradient(180deg,${topCss},${botCss})`;
+      fg = brandA || brandB ? '#ffffff' : 'var(--p-onpr)';
+      if (
+        themeBase === 'black' &&
+        brandA?.needsDarkBorder &&
+        (!brandB || brandB.needsDarkBorder)
+      ) {
+        shadow = 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.24)';
+      }
+    } else if (item.brand) {
+      bg = brandCardBgCss(item.brand);
+      fg = brandFgCss(item.brand);
+      if (themeBase === 'black' && item.brand.needsDarkBorder) {
+        shadow = 'inset 0 0 0 1.5px rgba(255, 255, 255, 0.26)';
+      }
+    } else {
+      bg = themedAccentCss(h, 70);
+      fg = 'var(--p-onpr)';
+    }
+
+    card.style.background = bg;
+    card.style.color = fg;
+    card.style.boxShadow = shadow;
     dialWheelEl.appendChild(card);
     return card;
   });
@@ -1356,6 +2127,7 @@ function rebuildModesData(preservePos = true): void {
   buildWheelCards(currentModeIndex);
   updSel(true);
   applyDeploy();
+  updateSettingsInfo();
 }
 
 function updateWheel(pos: number): void {
@@ -1482,9 +2254,15 @@ function endPullVisual(): void {
 function resetHome(delay = true): void {
   // 送信フロー中のカラーロックと受信フラグはホーム復帰時のみ解除する
   lockedSendColors = null;
+  lockedSendBrands = null;
+  lockedSendSingleBrand = null;
   lockedSendIsEmpty = false;
   backendReceiveTriggered = false;
   phoneEl.style.removeProperty('--sel');
+  phoneEl.style.removeProperty('--sel-bg');
+  phoneEl.style.removeProperty('--sel-fg');
+  phoneEl.style.removeProperty('--selc');
+  pbarEl.style.boxShadow = '';
   pairKey = '';
 
   if (historyModalOpen) {
@@ -1494,8 +2272,8 @@ function resetHome(delay = true): void {
     menuOpen = false;
     menuSp.set(0);
     menuSheetEl.classList.remove('on');
-    menuCloseDomeEl.classList.remove('on');
     menuScrimEl.style.pointerEvents = 'none';
+    setMenuView('history');
   }
   pullOn = false;
   pullP.set(0);
@@ -1608,7 +2386,7 @@ function switchModeWithWave(nextModeIndex: number, startDeploy?: number): void {
 }
 
 /* ==========================================================================
-   Menu Sheet (Dome Pull-Up: Received History & PWA Guide)
+   Menu Sheet (Dome Pull-Up: Received History & α-test Settings)
    ========================================================================== */
 
 function drawMenu(): void {
@@ -1617,95 +2395,32 @@ function drawMenu(): void {
     bottomCircleEl.style.width = '';
     bottomCircleEl.style.height = '';
     bottomCircleEl.style.bottom = '';
+    zoneEl.style.opacity = '';
+    zoneEl.style.pointerEvents = '';
+    menuScrimEl.style.background = 'transparent';
   } else {
-    const w = 300 + 820 * m;
+    const w = 300 + 1060 * m;
     bottomCircleEl.style.width = `${w.toFixed(1)}px`;
     bottomCircleEl.style.height = `${w.toFixed(1)}px`;
-    bottomCircleEl.style.bottom = `${(-245 - 365 * m).toFixed(1)}px`;
+    bottomCircleEl.style.bottom = `${(-245 - 411 * m).toFixed(1)}px`;
+    zoneEl.style.opacity = clamp(1 - m * 3.2, 0, 1).toFixed(3);
+    zoneEl.style.pointerEvents = m > 0.05 ? 'none' : '';
+    menuScrimEl.style.background = `rgba(0, 0, 0, ${(clamp(m, 0, 1) * 0.24).toFixed(3)})`;
   }
-  menuSheetEl.style.opacity = clamp((m - 0.45) * 2.2, 0, 1).toFixed(3);
-  const domeVis = clamp((m - 0.35) * 1.85, 0, 1);
-  const domeTy = (1 - clamp(m, 0, 1)) * 72;
-  menuCloseDomeEl.style.opacity = domeVis.toFixed(3);
-  menuCloseDomeEl.style.transform = `translateX(-50%) translateY(${domeTy.toFixed(1)}px)`;
+  menuSheetEl.style.opacity = clamp((m - 0.42) * 2.1, 0, 1).toFixed(3);
 }
 
 function setMenu(open: boolean, v?: number, fetchHistory = true): void {
   menuOpen = open;
+  if (open) {
+    setMenuView('history');
+  }
   menuSheetEl.classList.toggle('on', open);
-  menuCloseDomeEl.classList.toggle('on', open);
   menuScrimEl.style.pointerEvents = open ? 'auto' : 'none';
   infoVis.go(open ? 0 : 1);
   menuSp.go(open ? 1 : 0, v);
   if (open && fetchHistory && boundHandlers) {
     boundHandlers.onOpenHistory();
-  }
-}
-
-async function copyShareProfileUrl(): Promise<void> {
-  if (typeof window === 'undefined') {
-    return;
-  }
-  if (currentItems.length === 0 && currentTemplates.length === 0) {
-    showPhoneToast('引き継ぐリンク・プリセットがありません', 2600);
-    return;
-  }
-  try {
-    const payload: SharedProfilePayload = {
-      v: 1,
-      items: currentItems.map((it) => ({
-        id: it.id,
-        type: it.type,
-        label: it.label,
-        value: it.value,
-      })),
-      templates: currentTemplates.map((tpl) => ({
-        id: tpl.id,
-        name: tpl.name,
-        itemIds: [...tpl.itemIds],
-      })),
-    };
-    const encoded = encodeUtf8Base64Url(JSON.stringify(payload));
-    const url = new URL(window.location.href);
-    url.searchParams.set('share_profile', encoded);
-    const shareUrl = url.toString();
-
-    let copied = false;
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(shareUrl);
-        copied = true;
-      } catch {
-        copied = false;
-      }
-    }
-    if (!copied && typeof document !== 'undefined') {
-      const ta = document.createElement('textarea');
-      ta.value = shareUrl;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.left = '-9999px';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      ta.setSelectionRange(0, shareUrl.length);
-      try {
-        copied = document.execCommand('copy');
-      } catch {
-        copied = false;
-      }
-      ta.remove();
-    }
-    if (copied) {
-      playClickTick(1240);
-      showPhoneToast('引き継ぎURLをコピーしました！Safari/Chromeで開いてください', 3400);
-    } else if (typeof window.prompt === 'function') {
-      window.prompt('引き継ぎURLをコピーして標準ブラウザで開いてください', shareUrl);
-    } else {
-      showPhoneToast('コピーに失敗しました', 2600);
-    }
-  } catch {
-    showPhoneToast('引き継ぎURLの生成に失敗しました', 2600);
   }
 }
 
@@ -1788,7 +2503,12 @@ function createHistoryRecordElement(rec: ReceivedRecord): HTMLElement | null {
 
     const dot = document.createElement('span');
     dot.className = 'mn-sub-dot';
-    dot.style.setProperty('--rh', String(hueForOrderIndex(idx)));
+    const subBrand = resolveBrandColor({ domain: link.domain, value: link.value, label: link.label });
+    const subHue = resolveHueForSafeLink(link, idx);
+    dot.style.setProperty('--rh', String(subHue));
+    if (subBrand && themeTone === 'color') {
+      dot.style.setProperty('--dot-bg', brandCardBgCss(subBrand));
+    }
 
     const subMeta = document.createElement('div');
     subMeta.className = 'mn-row-meta';
@@ -1887,10 +2607,27 @@ function renderHistoryMenu(): void {
   }
   menuScrollEl.innerHTML = '';
 
+  const secHead = document.createElement('div');
+  secHead.className = 'mn-sec-head';
+
   const secTitle = document.createElement('div');
   secTitle.className = 'mn-sec-title';
   secTitle.textContent = `受信履歴（${currentHistory.length} / 50 件）`;
-  menuScrollEl.appendChild(secTitle);
+  secHead.appendChild(secTitle);
+
+  if (currentHistory.length > 0) {
+    const searchBtn = document.createElement('button');
+    searchBtn.type = 'button';
+    searchBtn.className = 'mn-search-trigger';
+    searchBtn.textContent = '検索';
+    searchBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playClickTick(1080);
+      openHistoryModal();
+    });
+    secHead.appendChild(searchBtn);
+  }
+  menuScrollEl.appendChild(secHead);
 
   const listBox = document.createElement('div');
   listBox.className = 'mn-list';
@@ -1902,8 +2639,8 @@ function renderHistoryMenu(): void {
       'まだ受信履歴はありません。受け取ったリンクは最大50件まで端末内に自動保存されます。';
     listBox.appendChild(empty);
   } else {
-    const latestFive = currentHistory.slice(0, 5);
-    for (const rec of latestFive) {
+    const records = currentHistory.slice(0, 50);
+    for (const rec of records) {
       const el = createHistoryRecordElement(rec);
       if (el) {
         listBox.appendChild(el);
@@ -1912,43 +2649,7 @@ function renderHistoryMenu(): void {
   }
   menuScrollEl.appendChild(listBox);
 
-  if (currentHistory.length > 5) {
-    const moreBtn = document.createElement('button');
-    moreBtn.type = 'button';
-    moreBtn.className = 'mn-more-btn';
-    moreBtn.textContent = `もっと表示（全${currentHistory.length}件）`;
-    moreBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      playClickTick(1080);
-      openHistoryModal();
-    });
-    menuScrollEl.appendChild(moreBtn);
-  }
-
-  // 別ブラウザ引き継ぎ（LINE / Discord 等アプリ内ブラウザ → Safari / Chrome）
-  const transferWrap = document.createElement('div');
-  transferWrap.className = 'mn-transfer-wrap';
-
-  const transferTitle = document.createElement('div');
-  transferTitle.className = 'mn-sec-title';
-  transferTitle.textContent = 'データ引き継ぎ';
-
-  const transferBtn = document.createElement('button');
-  transferBtn.type = 'button';
-  transferBtn.className = 'mn-transfer-btn';
-  transferBtn.textContent = '別ブラウザへデータを引き継ぐ（URLコピー）';
-  transferBtn.addEventListener('click', (e) => {
-    e.stopPropagation();
-    void copyShareProfileUrl();
-  });
-
-  const transferHint = document.createElement('p');
-  transferHint.className = 'mn-transfer-hint';
-  transferHint.textContent =
-    'コピーしたURLを Safari / Chrome で開くと、登録済みリンクとプリセットが自動で復元されます。';
-
-  transferWrap.append(transferTitle, transferBtn, transferHint);
-  menuScrollEl.appendChild(transferWrap);
+  updateSettingsInfo();
 
   if (historyModalOpen) {
     renderHistoryModalList();
@@ -1964,23 +2665,42 @@ function renderOnboardingChoices(): void {
     return;
   }
   onboardGridEl.innerHTML = '';
-  ONBOARDING_SNS_PRESETS.forEach((preset) => {
+  const isMono = themeTone === 'mono';
+  ONBOARDING_SNS_PRESETS.forEach((preset, presetIdx) => {
     const selOrder = onboardSelectedKeys.indexOf(preset.key);
     const isSelected = selOrder >= 0;
+    const brand = resolveBrandColor({
+      key: preset.key,
+      service: preset.service,
+      value: preset.defaultUrl,
+      label: preset.itemLabel,
+    });
+    const fallbackHue = hueForOrderIndex(selOrder >= 0 ? selOrder : presetIdx);
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = `onb-chip${isSelected ? ' selected' : ''}`;
     btn.setAttribute('aria-pressed', String(isSelected));
-    if (isSelected) {
-      btn.style.setProperty('--ch', String(hueForOrderIndex(selOrder)));
+    btn.style.setProperty('--ch', String(brand ? brand.hue : fallbackHue));
+    if (!isMono && brand) {
+      btn.style.setProperty('--brand-dot', brandCardBgCss(brand));
+      btn.style.setProperty('--brand-acc', brandPrimaryCss(brand));
+      btn.style.setProperty('--brand-badge-bg', brandCardBgCss(brand));
+      btn.style.setProperty('--brand-fg', brandFgCss(brand));
+    } else if (!isMono) {
+      btn.style.setProperty('--brand-dot', themedAccentCss(fallbackHue, 70));
     }
 
     const head = document.createElement('div');
     head.className = 'onb-chip-head';
     const nameEl = document.createElement('span');
     nameEl.className = 'onb-chip-name';
-    nameEl.textContent = preset.displayName;
+    const brandDot = document.createElement('span');
+    brandDot.className = 'onb-brand-dot';
+    brandDot.setAttribute('aria-hidden', 'true');
+    const nameText = document.createElement('span');
+    nameText.textContent = preset.displayName;
+    nameEl.append(brandDot, nameText);
 
     const badge = document.createElement('span');
     badge.className = 'onb-chip-badge';
@@ -2127,16 +2847,45 @@ function completeOnboarding(): void {
    Edit Screens (`#ed-card` / `#ed-pkg`)
    ========================================================================== */
 
-function setEditHue(h: number): void {
+function setEditAccent(h: number, brand: BrandColorSpec | null = null): void {
   editEl.style.setProperty('--eh', String(Math.round(h)));
+  if (themeTone === 'color' && brand) {
+    editEl.style.setProperty('--eacc-color', brandPrimaryCss(brand));
+    editEl.style.setProperty('--eacc-fg', brandFgCss(brand));
+  } else {
+    editEl.style.removeProperty('--eacc-color');
+    editEl.style.removeProperty('--eacc-fg');
+  }
 }
 
-function hueForItemId(itemId: string | undefined): number {
+function brandAndHueForItemId(itemId: string | undefined): {
+  hue: number;
+  brand: BrandColorSpec | null;
+} {
   if (!itemId) {
-    return hueForOrderIndex(currentItems.length);
+    return { hue: hueForOrderIndex(currentItems.length), brand: null };
   }
   const idx = currentItems.findIndex((i) => i.id === itemId);
-  return hueForOrderIndex(idx >= 0 ? idx : currentItems.length);
+  const item = idx >= 0 ? currentItems[idx] : undefined;
+  const brand = item ? resolveBrandColor({ value: item.value, label: item.label }) : null;
+  const hue = brand ? brand.hue : hueForOrderIndex(idx >= 0 ? idx : currentItems.length);
+  return { hue, brand };
+}
+
+function updateEditCardLiveAccent(): void {
+  const type = edTypeSelect.value;
+  const service = type === 'sns' ? edServiceSelect.value : undefined;
+  const brand = resolveBrandColor({
+    service,
+    value: edUrlInput.value,
+    label: edTitleInput.value,
+  });
+  if (brand) {
+    setEditAccent(brand.hue, brand);
+  } else {
+    const info = brandAndHueForItemId(currentEditTarget?.itemId);
+    setEditAccent(info.hue, null);
+  }
 }
 
 function updateCardInputPlaceholders(): void {
@@ -2145,7 +2894,10 @@ function updateCardInputPlaceholders(): void {
   if (t === 'url') {
     edUrlInput.placeholder = 'https://example.com（https://省略可）';
   } else if (t === 'sns') {
-    edUrlInput.placeholder = '@ユーザー名 または https://...';
+    edUrlInput.placeholder =
+      edServiceSelect.value === 'discord'
+        ? 'ユーザーID または https://discord.com/users/...'
+        : '@ユーザー名 または https://...';
   } else if (t === 'phone') {
     edUrlInput.placeholder = '090-1234-5678';
   } else {
@@ -2165,8 +2917,12 @@ function renderPkgChecklist(): void {
   currentItems.forEach((item, idx) => {
     const row = document.createElement('label');
     row.className = 'ed-row';
-    const hue = hueForOrderIndex(idx);
+    const brand = resolveBrandColor({ value: item.value, label: item.label });
+    const hue = brand ? brand.hue : hueForOrderIndex(idx);
     row.style.setProperty('--rh', String(hue));
+    if (brand && themeTone === 'color') {
+      row.style.setProperty('--row-acc', brandPrimaryCss(brand));
+    }
 
     const cb = document.createElement('input');
     cb.type = 'checkbox';
@@ -2177,9 +2933,12 @@ function renderPkgChecklist(): void {
       } else {
         pkgSelectedIds.delete(item.id);
       }
-      // Update edit theme hue to first selected item's order color
+      // Update edit theme accent to first selected item's brand/order color
       const firstId = Array.from(pkgSelectedIds)[0];
-      setEditHue(firstId ? hueForItemId(firstId) : hueForOrderIndex(0));
+      const info = firstId
+        ? brandAndHueForItemId(firstId)
+        : { hue: hueForOrderIndex(0), brand: null };
+      setEditAccent(info.hue, info.brand);
     });
 
     const tx = document.createElement('div');
@@ -2235,19 +2994,37 @@ function openEdit(ctx: EditContext): void {
     edPkgNameInput.value = tpl ? tpl.name : '';
     pkgSelectedIds = new Set(tpl ? tpl.itemIds : currentItems.map((i) => i.id));
     edPkgDelBtn.style.display = tpl ? '' : 'none';
-    setEditHue(entry?.hue ?? 215);
+    setEditAccent(entry?.hue ?? 215, entry?.innerBrands?.[0] ?? null);
     renderPkgChecklist();
     edPkgListEl.scrollTop = 0;
   } else {
     const item = !ctx.forceNewCard && entry?.kind === 'single' ? entry.contactItem : undefined;
     currentEditTarget = { modeIndex: 0, itemId: item?.id };
     edTypeSelect.value = item ? item.type : 'url';
-    edServiceSelect.value = item?.type === 'sns' ? '' : 'x';
+    const detectedBrandId = item
+      ? resolveBrandColor({ value: item.value, label: item.label })?.id
+      : undefined;
+    const supportedServices = new Set([
+      'x',
+      'instagram',
+      'line',
+      'discord',
+      'github',
+      'tiktok',
+      'youtube',
+    ]);
+    edServiceSelect.value =
+      item?.type === 'sns'
+        ? detectedBrandId && supportedServices.has(detectedBrandId)
+          ? detectedBrandId
+          : ''
+        : 'x';
     edTitleInput.value = item ? item.label : '';
     edUrlInput.value = item ? item.value : '';
     edCardDelBtn.style.display = item ? '' : 'none';
     updateCardInputPlaceholders();
-    setEditHue(hueForItemId(item?.id));
+    const info = brandAndHueForItemId(item?.id);
+    setEditAccent(info.hue, info.brand);
   }
 
   transitionToStep('edit');
@@ -2622,19 +3399,13 @@ function applyFailVisual(): void {
     'transform',
     `translate(${GX} ${GY + 79}) rotate(${failStemSp.x.toFixed(2)}) translate(0 -79)`,
   );
-  // 頭の丸は重力落下・床バウンド・横転がり（つぶればね込み）
+  // 頭の丸は重力落下・床バウンド・横転がり（純粋なエラー色フラット塗り・影なし）
   const sy = clamp(failDotSq.x, 0.65, 1.25);
   const sx = 1 / Math.sqrt(sy);
   sFailDot.setAttribute(
     'transform',
     `translate(${FAIL.x.toFixed(1)} ${FAIL.y.toFixed(1)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) rotate(${FAIL.ang.toFixed(1)})`,
   );
-  // 床面の影は頭の丸の高さに応じて濃さ・サイズ変化
-  const prox = clamp(1 - (FLOOR - FAIL.y) / 360, 0, 1);
-  sFailShadow.setAttribute('cx', FAIL.x.toFixed(1));
-  sFailShadow.setAttribute('cy', String(FLOOR + 14));
-  sFailShadow.setAttribute('rx', (6 + 9 * prox).toFixed(1));
-  sFailShadow.setAttribute('opacity', (0.3 * prox).toFixed(3));
 }
 
 function startFailAnimation(): void {
@@ -2826,6 +3597,10 @@ function populateRecvOverlay(): void {
     const dot = document.createElement('div');
     dot.className = 'recv-card-dot';
     dot.style.setProperty('--rh', String(hue));
+    const linkBrand = resolveBrandColor({ domain: link.domain, value: link.value, label: link.label });
+    if (linkBrand && themeTone === 'color') {
+      dot.style.setProperty('--dot-bg', brandCardBgCss(linkBrand));
+    }
 
     const meta = document.createElement('div');
     meta.className = 'recv-card-meta';
@@ -2892,8 +3667,23 @@ function applyScreenVisibility(scr: ScreenId, instant = false): void {
     homeEl.classList.add('instant');
     instantEls.push(homeEl);
   }
+  const isFail = scr === 's-fail';
+  if (isFail) {
+    // 失敗画面へ切り替わる瞬間に待機側（#s-wait）要素や引き上げ要素の透け・重なりを完全に排除
+    showPull(false);
+    sWaitWg.style.display = 'none';
+    sWaitWgr.style.display = 'none';
+    sWaitLkc.style.display = 'none';
+    sWaitArcg.style.opacity = '0';
+    sWaitRipEls.forEach((el) => el.setAttribute('opacity', '0'));
+  }
   for (const id of allIds) {
-    svgEl.querySelector(`#${id}`)?.classList.toggle('on', id === scr);
+    const el = svgEl.querySelector(`#${id}`);
+    if (!el) {
+      continue;
+    }
+    el.classList.toggle('on', id === scr);
+    el.classList.toggle('hidden-now', isFail && id !== 's-fail');
   }
   homeEl.classList.toggle('on', scr === 's-ring');
   editEl.classList.toggle('on', scr === 's-edit');
@@ -3162,13 +3952,11 @@ function mountUi(): void {
           </g>
           <g class="scr" id="s-fail">
             <circle class="f-erc e" data-e="pop" cx="180" cy="380" r="120"/>
-            <ellipse id="fail-shadow" cx="180" cy="726" rx="14" ry="4" class="f-er" opacity="0"/>
             <g id="fail-stem" transform="translate(180 380)">
               <rect class="f-er" x="-14" y="-37" width="28" height="116" rx="6"/>
             </g>
             <g id="fail-dot" transform="translate(180 315)">
               <circle class="f-er" cx="0" cy="0" r="14"/>
-              <circle cx="-4.5" cy="-4.5" r="3.5" class="f-bg" opacity="0.55"/>
             </g>
           </g>
           <g class="scr" id="s-confirm">
@@ -3230,29 +4018,163 @@ function mountUi(): void {
             <div class="dial-wheel" id="dial-wheel"></div>
           </div>
           <div class="bottom-circle" id="bottom-circle"></div>
-          <div class="bottom-swipe-zone" id="bottom-swipe-zone">
-            <span class="dome-hint">タップ / ↑: 履歴</span>
+          <div class="bottom-swipe-zone" id="bottom-swipe-zone" role="button" tabindex="0" aria-label="履歴・メニューを開く">
+            <svg class="dome-chev" viewBox="-14 -8 28 16" aria-hidden="true">
+              <path d="M -10 4 L 0 -5 L 10 4" />
+            </svg>
           </div>
           <div id="pbar"><span id="plab"></span></div>
           <div id="pdot"></div>
           <div id="menu-scrim"></div>
           <div id="menu-sheet">
-            <div class="mn-handle"></div>
-            <div class="mn-acc">
-              <div class="mn-av">!</div>
-              <div>
-                <div class="mn-nm">β-test</div>
-                <div class="mn-id">受信履歴・データ引き継ぎ</div>
+            <button id="menu-close-trigger" type="button" aria-label="メニューを閉じる">
+              <svg class="mn-close-chev" viewBox="-14 -8 28 16" aria-hidden="true">
+                <path d="M -10 -4 L 0 5 L 10 -4" />
+              </svg>
+            </button>
+
+            <div class="mn-view active" id="mn-view-history">
+              <div class="mn-scroll" id="mn-scroll"></div>
+              <div class="mn-footer">
+                <button class="mn-theme-btn" id="mn-theme-btn" type="button" aria-label="テーマを切り替え">
+                  <span class="mn-theme-left">
+                    <span class="mn-theme-swatch" aria-hidden="true"></span>
+                    <span class="mn-theme-label" id="mn-theme-label">ホワイト・カラー</span>
+                  </span>
+                  <span class="mn-theme-cycle">切替</span>
+                </button>
+                <button class="mn-gear-btn" id="mn-settings-btn" type="button" aria-label="設定を開く">
+                  <svg class="mn-gear-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3.2" />
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                  </svg>
+                </button>
               </div>
-              <button class="mn-theme-btn" id="mn-theme-btn" type="button">テーマ: 自動</button>
             </div>
-            <div class="mn-scroll" id="mn-scroll"></div>
-          </div>
-          <div id="menu-close-dome" role="button" tabindex="0" aria-label="履歴シートを閉じる">
-            <svg class="mcd-chev" viewBox="0 0 24 14" aria-hidden="true">
-              <path d="M4 3 L12 11 L20 3"/>
-            </svg>
-            <span class="mcd-label">閉じる</span>
+
+            <div class="mn-view" id="mn-view-settings">
+              <div class="st-head">
+                <button class="st-back-btn" id="mn-settings-back" type="button" aria-label="履歴一覧に戻る">
+                  <svg class="st-back-icon" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M15 18l-6-6 6-6" />
+                  </svg>
+                  <span>履歴</span>
+                </button>
+                <h3 class="st-head-title">設定</h3>
+              </div>
+
+              <div class="mn-settings-scroll" id="mn-settings-scroll">
+                <section class="st-section">
+                  <div class="st-sec-label">テーマ設定</div>
+                  <div class="st-theme-grid">
+                    <button class="st-theme-card" type="button" data-theme-key="white-color">
+                      <div class="st-theme-preview pv-wc" aria-hidden="true">
+                        <span class="st-pv-dots">
+                          <span class="st-pv-dot" style="background:hsl(215 70% 55%)"></span>
+                          <span class="st-pv-dot" style="background:hsl(150 70% 55%)"></span>
+                          <span class="st-pv-dot" style="background:hsl(35 70% 55%)"></span>
+                        </span>
+                      </div>
+                      <div>
+                        <div class="st-theme-name">ホワイト × カラー</div>
+                        <div class="st-theme-sub">Light / Color</div>
+                      </div>
+                    </button>
+                    <button class="st-theme-card" type="button" data-theme-key="white-mono">
+                      <div class="st-theme-preview pv-wm" aria-hidden="true">
+                        <span class="st-pv-dots">
+                          <span class="st-pv-dot" style="background:#1c1c1c"></span>
+                          <span class="st-pv-dot" style="background:#444444"></span>
+                          <span class="st-pv-dot" style="background:#777777"></span>
+                        </span>
+                      </div>
+                      <div>
+                        <div class="st-theme-name">ホワイト × モノクロ</div>
+                        <div class="st-theme-sub">Light / Mono</div>
+                      </div>
+                    </button>
+                    <button class="st-theme-card" type="button" data-theme-key="black-color">
+                      <div class="st-theme-preview pv-bc" aria-hidden="true">
+                        <span class="st-pv-dots">
+                          <span class="st-pv-dot" style="background:hsl(215 70% 68%)"></span>
+                          <span class="st-pv-dot" style="background:hsl(150 70% 68%)"></span>
+                          <span class="st-pv-dot" style="background:hsl(35 70% 68%)"></span>
+                        </span>
+                      </div>
+                      <div>
+                        <div class="st-theme-name">ブラック × カラー</div>
+                        <div class="st-theme-sub">Dark / Color</div>
+                      </div>
+                    </button>
+                    <button class="st-theme-card" type="button" data-theme-key="black-mono">
+                      <div class="st-theme-preview pv-bm" aria-hidden="true">
+                        <span class="st-pv-dots">
+                          <span class="st-pv-dot" style="background:#ececec"></span>
+                          <span class="st-pv-dot" style="background:#c4c4c4"></span>
+                          <span class="st-pv-dot" style="background:#9a9a9a"></span>
+                        </span>
+                      </div>
+                      <div>
+                        <div class="st-theme-name">ブラック × モノクロ</div>
+                        <div class="st-theme-sub">Dark / Mono</div>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                <section class="st-section">
+                  <div class="st-sec-label">管理者権限</div>
+                  <div class="st-box">
+                    <label class="st-toggle-row" for="st-admin-toggle">
+                      <div class="st-row-copy">
+                        <div class="st-row-title">管理者権限</div>
+                        <div class="st-row-desc">テスト補助とデバッグ操作を表示します</div>
+                      </div>
+                      <span class="st-switch">
+                        <input id="st-admin-toggle" type="checkbox" />
+                        <span class="st-slider"></span>
+                      </span>
+                    </label>
+                  </div>
+                </section>
+
+                <section class="st-section">
+                  <div class="st-sec-label">アプリ・テスト情報</div>
+                  <div class="st-box">
+                    <div class="st-kv-row">
+                      <span class="st-kv-k">バージョン</span>
+                      <span class="st-kv-v">β-test (v0.1.0)</span>
+                    </div>
+                    <div class="st-kv-row">
+                      <span class="st-kv-k">保存方式</span>
+                      <span class="st-kv-v">端末内ローカル保存・登録不要</span>
+                    </div>
+                    <div class="st-kv-row">
+                      <span class="st-kv-k">動作モード</span>
+                      <span class="st-kv-v" id="st-mode-val">通常モード</span>
+                    </div>
+                    <div class="st-kv-row">
+                      <span class="st-kv-k">端末データ</span>
+                      <span class="st-kv-v" id="st-data-count">リンク 0件 ・ パッケージ 0件 ・ 履歴 0件</span>
+                    </div>
+                  </div>
+                  <div class="st-actions">
+                    <button class="st-action-btn" id="st-sensor-btn" type="button">
+                      <span>加速度センサー許可を確認</span>
+                      <span class="st-act-tag">テスト</span>
+                    </button>
+                    <button class="st-action-btn st-admin-only" id="st-manual-match-btn" type="button">
+                      <span>手動マッチング待機テスト</span>
+                      <span class="st-act-tag">管理者</span>
+                    </button>
+                    <button class="st-action-btn st-admin-only" id="st-reopen-onboard-btn" type="button">
+                      <span>初回SNS選択を再表示</span>
+                      <span class="st-act-tag">管理者</span>
+                    </button>
+                  </div>
+                </section>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -3277,14 +4199,15 @@ function mountUi(): void {
               <select class="ed-field" id="ed-service" style="display:none">
                 <option value="x">X (Twitter)</option>
                 <option value="instagram">Instagram</option>
-                <option value="github">GitHub</option>
                 <option value="line">LINE</option>
+                <option value="discord">Discord</option>
+                <option value="github">GitHub</option>
                 <option value="tiktok">TikTok</option>
                 <option value="youtube">YouTube</option>
                 <option value="">その他 (URL直接入力)</option>
               </select>
               <input class="ed-field" id="ed-url" type="text" inputmode="url" placeholder="https://example.com" autocomplete="off" spellcheck="false"/>
-              <p class="ed-hint">カードのテーマカラーは追加した順番（青→緑→オレンジ→ピンク）で自動的に決まります。</p>
+              <p class="ed-hint">主要SNSはブランドカラーが自動適用され、その他のURLは追加順のカラーが決まります。</p>
             </div>
           </div>
           <div id="ed-pkg">
@@ -3391,9 +4314,19 @@ function mountUi(): void {
   pdotEl = getById<HTMLDivElement>(root, 'pdot');
   menuScrimEl = getById<HTMLDivElement>(root, 'menu-scrim');
   menuSheetEl = getById<HTMLDivElement>(root, 'menu-sheet');
+  menuCloseTriggerEl = getById<HTMLButtonElement>(root, 'menu-close-trigger');
+  menuViewHistoryEl = getById<HTMLDivElement>(root, 'mn-view-history');
+  menuViewSettingsEl = getById<HTMLDivElement>(root, 'mn-view-settings');
   menuScrollEl = getById<HTMLDivElement>(root, 'mn-scroll');
-  menuCloseDomeEl = getById<HTMLDivElement>(root, 'menu-close-dome');
+  menuSettingsScrollEl = getById<HTMLDivElement>(root, 'mn-settings-scroll');
   themeBtnEl = getById<HTMLButtonElement>(root, 'mn-theme-btn');
+  themeBtnLabelEl = getById<HTMLSpanElement>(root, 'mn-theme-label');
+  menuSettingsBtnEl = getById<HTMLButtonElement>(root, 'mn-settings-btn');
+  settingsThemeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('.st-theme-card'));
+  adminToggleInput = getById<HTMLInputElement>(root, 'st-admin-toggle');
+  settingsModeValEl = getById<HTMLSpanElement>(root, 'st-mode-val');
+  settingsDataCountEl = getById<HTMLSpanElement>(root, 'st-data-count');
+  settingsAdminOnlyEls = Array.from(root.querySelectorAll<HTMLElement>('.st-admin-only'));
 
   editEl = getById<HTMLDivElement>(root, 'edit');
   edCardEl = getById<HTMLDivElement>(root, 'ed-card');
@@ -3446,7 +4379,6 @@ function mountUi(): void {
   sFlyFt2 = getById<SVGRectElement>(svgEl, 'ft2');
   sFailStem = getById<SVGGElement>(svgEl, 'fail-stem');
   sFailDot = getById<SVGGElement>(svgEl, 'fail-dot');
-  sFailShadow = getById<SVGEllipseElement>(svgEl, 'fail-shadow');
   sConfirmTitle = getById<SVGTextElement>(svgEl, 'cf-title');
   sConfirmEmoji = getById<SVGTextElement>(svgEl, 'cf-emoji');
   sConfirmCode = getById<SVGTextElement>(svgEl, 'cf-code');
@@ -3678,25 +4610,22 @@ function mountUi(): void {
     }
     if (!gesture && !cancel && downCard?.dataset.i !== undefined) {
       const ti = Number(downCard.dataset.i);
-      const nowT = performance.now();
-      // Double-tap any card (single / package / "+") opens editor
-      if (lastTap.i === ti && lastTap.m === currentModeIndex && nowT - lastTap.t < 380) {
-        lastTap = { t: 0, i: -1, m: -1 };
+      const tappedEntry = modes[currentModeIndex]?.items[ti];
+      // 中央のカードまたは「+」カードはシングルタップで即座に編集／新規作成を開く（380ms待機なし）
+      if (ti === selIdx() || tappedEntry?.kind === 'plus') {
+        playClickTick(1080);
         snapToNearest();
         openEdit({ modeIndex: currentModeIndex, itemIndex: ti });
         return;
       }
-      lastTap = { t: nowT, i: ti, m: currentModeIndex };
-      // Single tap on side card rotates it to center
-      if (ti !== selIdx()) {
-        const n = cardElements.length;
-        const relT = Math.round(wrapSlot(ti + currentPos, n));
-        posSp.on = true;
-        posSp.x = currentPos;
-        posSp.v = 0;
-        posSp.go(Math.round(currentPos) - relT);
-        return;
-      }
+      // 左右のカードはタップで中央へ回転（その後1タップで編集可能）
+      const n = cardElements.length;
+      const relT = Math.round(wrapSlot(ti + currentPos, n));
+      posSp.on = true;
+      posSp.x = currentPos;
+      posSp.v = 0;
+      posSp.go(Math.round(currentPos) - relT);
+      return;
     }
     if (gesture === 'rotate' && !cancel && rotS.length > 1) {
       const a = rotS[0]!;
@@ -3800,19 +4729,31 @@ function mountUi(): void {
       setMenu(menuSp.x > 0.5);
     }
   });
+  zoneEl.addEventListener('keydown', (e) => {
+    if (isHomeInteractive() && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      playClickTick(950);
+      setMenu(true);
+    }
+  });
 
   // Menu scrim & sheet drag-down close
   menuScrimEl.addEventListener('click', () => setMenu(false));
   const sh = { on: false, y0: 0, moved: false, t: [] as Array<{ t: number; y: number }> };
   menuSheetEl.addEventListener('pointerdown', (e) => {
     const targetEl = e.target instanceof Element ? e.target : null;
-    if (targetEl?.closest('button, a, input, .mn-row, .mn-preset-head, .mn-sub-row')) {
+    if (
+      targetEl?.closest(
+        'button, a, input, label, .mn-row, .mn-preset-head, .mn-sub-row, .st-theme-card, .st-switch',
+      )
+    ) {
       return;
     }
+    const activeScroll = menuView === 'settings' ? menuSettingsScrollEl : menuScrollEl;
     // リスト内がスクロール可能な位置にあるときはネイティブの縦スクロールを優先し、ドラッグ閉じを奪わない
     if (
-      targetEl?.closest('.mn-scroll') &&
-      (menuScrollEl.scrollTop > 0 || menuScrollEl.scrollHeight > menuScrollEl.clientHeight)
+      targetEl?.closest('.mn-scroll, .mn-settings-scroll') &&
+      (activeScroll.scrollTop > 0 || activeScroll.scrollHeight > activeScroll.clientHeight)
     ) {
       return;
     }
@@ -3820,7 +4761,7 @@ function mountUi(): void {
     sh.y0 = e.clientY;
     sh.t = [];
     sh.moved = false;
-    if (!targetEl?.closest('.mn-scroll')) {
+    if (!targetEl?.closest('.mn-scroll, .mn-settings-scroll')) {
       try {
         menuSheetEl.setPointerCapture(e.pointerId);
       } catch {
@@ -3866,7 +4807,7 @@ function mountUi(): void {
   menuSheetEl.addEventListener('pointerup', handleSheetUp);
   menuSheetEl.addEventListener('pointercancel', handleSheetUp);
 
-  // Inverted black close dome (Tap or swipe down to close history sheet)
+  // Top downward chevron trigger (Tap or swipe down to close menu sheet)
   let cdDrag = false;
   let cdStartX = 0;
   let cdStartY = 0;
@@ -3875,7 +4816,7 @@ function mountUi(): void {
   let cdMoved = false;
   let cdSamples: Array<{ t: number; y: number }> = [];
 
-  menuCloseDomeEl.addEventListener('pointerdown', (e) => {
+  menuCloseTriggerEl.addEventListener('pointerdown', (e) => {
     if (!menuOpen) {
       return;
     }
@@ -3888,13 +4829,13 @@ function mountUi(): void {
     cdDeltaY = 0;
     cdSamples = [];
     try {
-      menuCloseDomeEl.setPointerCapture(e.pointerId);
+      menuCloseTriggerEl.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
   });
 
-  menuCloseDomeEl.addEventListener('pointermove', (e) => {
+  menuCloseTriggerEl.addEventListener('pointermove', (e) => {
     if (!cdDrag) {
       return;
     }
@@ -3915,13 +4856,13 @@ function mountUi(): void {
     }
   });
 
-  const handleCloseDomeEnd = (e: PointerEvent, cancel: boolean) => {
+  const handleCloseTriggerEnd = (e: PointerEvent, cancel: boolean) => {
     if (!cdDrag) {
       return;
     }
     cdDrag = false;
     try {
-      menuCloseDomeEl.releasePointerCapture(e.pointerId);
+      menuCloseTriggerEl.releasePointerCapture(e.pointerId);
     } catch {
       // ignore
     }
@@ -3945,9 +4886,9 @@ function mountUi(): void {
     }
   };
 
-  menuCloseDomeEl.addEventListener('pointerup', (e) => handleCloseDomeEnd(e, false));
-  menuCloseDomeEl.addEventListener('pointercancel', (e) => handleCloseDomeEnd(e, true));
-  menuCloseDomeEl.addEventListener('keydown', (e) => {
+  menuCloseTriggerEl.addEventListener('pointerup', (e) => handleCloseTriggerEnd(e, false));
+  menuCloseTriggerEl.addEventListener('pointercancel', (e) => handleCloseTriggerEnd(e, true));
+  menuCloseTriggerEl.addEventListener('keydown', (e) => {
     if (menuOpen && (e.key === 'Enter' || e.key === ' ')) {
       e.preventDefault();
       playClickTick(780);
@@ -4000,11 +4941,79 @@ function mountUi(): void {
     );
   }
 
+  // Menu footer: 4-mode theme toggle & settings subview switch
   themeBtnEl.addEventListener('click', (e) => {
     e.stopPropagation();
-    themeOverride =
-      themeOverride === 'system' ? 'dark' : themeOverride === 'dark' ? 'light' : 'system';
-    applyThemeMode();
+    playClickTick(1040);
+    cycleThemePreference();
+  });
+
+  menuSettingsBtnEl.addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1080);
+    setMenuView('settings');
+  });
+
+  getById<HTMLButtonElement>(root, 'mn-settings-back').addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(860);
+    setMenuView('history');
+  });
+
+  settingsThemeBtns.forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const key = btn.dataset.themeKey as ThemeModeKey | undefined;
+      const spec = THEME_MODES.find((m) => m.key === key);
+      if (!spec) {
+        return;
+      }
+      playClickTick(1100);
+      setThemePreference(spec.base, spec.tone);
+    });
+  });
+
+  adminToggleInput.addEventListener('change', () => {
+    adminMode = adminToggleInput.checked;
+    saveAdminMode(adminMode);
+    playClickTick(adminMode ? 1160 : 820);
+    updateSettingsInfo();
+  });
+
+  getById<HTMLButtonElement>(root, 'st-sensor-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1060);
+    if (!boundHandlers) {
+      return;
+    }
+    void boundHandlers.onRequestSensorPermission().then((granted) => {
+      showPhoneToast(
+        granted
+          ? '加速度センサー許可: 有効'
+          : '加速度センサー許可: 未許可または非対応（中央タップで照合可能）',
+        2800,
+      );
+    });
+  });
+
+  getById<HTMLButtonElement>(root, 'st-manual-match-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1180);
+    setMenu(false, undefined, false);
+    if (curStep === 'home') {
+      const entry = currentEntry();
+      triggerSendOrReceiveFromPull(entry);
+      showPhoneToast('テスト待機へ移行しました（「！」タップで照合テスト）', 2800);
+    } else {
+      startManualSearch();
+    }
+  });
+
+  getById<HTMLButtonElement>(root, 'st-reopen-onboard-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    playClickTick(1020);
+    setMenu(false, undefined, false);
+    openOnboarding();
   });
 
   // Page dots mode switch
@@ -4026,6 +5035,17 @@ function mountUi(): void {
   /* ---------- Edit Screen Actions ---------- */
   edTypeSelect.addEventListener('change', () => {
     updateCardInputPlaceholders();
+    updateEditCardLiveAccent();
+  });
+  edServiceSelect.addEventListener('change', () => {
+    updateCardInputPlaceholders();
+    updateEditCardLiveAccent();
+  });
+  edUrlInput.addEventListener('input', () => {
+    updateEditCardLiveAccent();
+  });
+  edTitleInput.addEventListener('input', () => {
+    updateEditCardLiveAccent();
   });
 
   getById<HTMLButtonElement>(root, 'ed-card-back').addEventListener('click', () => {
@@ -4043,10 +5063,19 @@ function mountUi(): void {
     const type = edTypeSelect.value as ContactItem['type'];
     const service = type === 'sns' && edServiceSelect.value ? edServiceSelect.value : undefined;
     const value = edUrlInput.value.trim();
+    const defaultServiceLabels: Record<string, string> = {
+      x: 'X',
+      instagram: 'Instagram',
+      line: 'LINE',
+      discord: 'Discord',
+      github: 'GitHub',
+      tiktok: 'TikTok',
+      youtube: 'YouTube',
+    };
     const label =
       edTitleInput.value.trim() ||
       (service
-        ? service.toUpperCase()
+        ? (defaultServiceLabels[service] ?? service.toUpperCase())
         : type === 'url'
           ? value.replace(/^https?:\/\//i, '').slice(0, 32)
           : type);
@@ -4126,7 +5155,7 @@ function mountUi(): void {
     edUrlInput.value = '';
     edCardDelBtn.style.display = 'none';
     updateCardInputPlaceholders();
-    setEditHue(hueForOrderIndex(currentItems.length));
+    setEditAccent(hueForOrderIndex(currentItems.length), null);
   });
 
   /* ---------- Wait / Fly / Recv Overlay Button Actions ---------- */
@@ -4353,6 +5382,7 @@ function mountUi(): void {
     new ResizeObserver(fitStage).observe(phoneEl);
   }
   applyThemeMode();
+  updateSettingsInfo();
   applyWait();
   rebuildModesData(false);
   renderHistoryMenu();
@@ -4503,21 +5533,25 @@ export function showReceivedLinks(links: SafeLink[]): void {
     deferredHueTimer = null;
   }
 
-  // 相手から届いたカードの色（または空の「！」枠線）を落下「！」(#wgr)・底面「！」(#rg)・液体(#lg)へ統一反映
+  // 相手から届いたカードの色（主要SNSブランドカラー含む・または空の「！」枠線）を落下「！」(#wgr)・底面「！」(#rg)・液体(#lg)へ統一反映
   if (links.length === 0) {
     phoneEl.setAttribute('data-empty', '');
     phoneEl.style.removeProperty('--sel');
     phoneEl.style.setProperty('--sel-a', 'var(--sel)');
     phoneEl.style.setProperty('--sel-b', 'var(--sel)');
+    phoneEl.style.removeProperty('--sel-bg');
+    phoneEl.style.removeProperty('--sel-fg');
+    phoneEl.style.removeProperty('--selc');
     setHue(EMPTY_HUE, EMPTY_HUE);
   } else {
     phoneEl.removeAttribute('data-empty');
-    const [firstHue, secondHue] = resolveReceivedHues(links);
-    const sat = links.length > 1 ? 72 : 70;
-    setHue(firstHue, secondHue);
-    phoneEl.style.setProperty('--sel', `hsl(${firstHue} 70% var(--ringL))`);
-    phoneEl.style.setProperty('--sel-a', `hsl(${firstHue} ${sat}% var(--ringL))`);
-    phoneEl.style.setProperty('--sel-b', `hsl(${secondHue} ${sat}% var(--ringL))`);
+    const recvVis = resolveReceivedVisual(links);
+    applyAccentStyling(
+      recvVis.hues,
+      recvVis.brands,
+      recvVis.singleBrand,
+      links.length > 1,
+    );
   }
 
   if (prefersReducedMotion()) {
